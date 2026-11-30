@@ -504,6 +504,29 @@ export async function createWorld(canvas, onProgress) {
     }
   }
   const flashes = [0, 1, 2].map(() => { const l = new THREE.PointLight('#ffb060', 0, 80, 1.6); scene.add(l); return { l, t: 0 } })
+  const promoBeams = []
+  {
+    const bTex = beamTexture()
+    const bGeo = new THREE.CylinderGeometry(1.4, 0.7, 52, 16, 1, true)
+    for (let i = 0; i < 4; i++) {
+      const m = new THREE.Mesh(bGeo, new THREE.MeshBasicMaterial({ map: bTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false, color: '#ffd166', opacity: 0 }))
+      m.visible = false; m.renderOrder = 10
+      scene.add(m); promoBeams.push({ m, t: 0, dur: 1, r: 1 })
+    }
+  }
+  const fireworks = []
+  function pillar(x, z, r = 1.6, dur = 1.6, color = '#ffd166') {
+    const o = promoBeams.find((q) => !q.m.visible) || promoBeams[0]
+    o.m.visible = true; o.m.position.set(x, 26, z); o.t = 0; o.dur = dur; o.r = r; o.m.material.color.set(color); o.m.material.opacity = 0.85
+  }
+  function launchFireworks(x, z, count, spread, audio) {
+    const cols = ['#ffd166', '#ff6eb4', '#66e3ff', '#6dffb0', '#d68cff', '#ffffff']
+    for (let i = 0; i < count; i++) {
+      const a = (i / Math.max(1, count)) * Math.PI * 2 + Math.random() * 0.5
+      const d = (0.35 + Math.random() * 0.65) * spread
+      fireworks.push({ t: 0.22 + i * 0.34, x: x + Math.cos(a) * d, y: 4.5 + Math.random() * 4.5, z: z + Math.sin(a) * d, color: cols[i % cols.length], audio })
+    }
+  }
 
   // ---- shared pieces for devices
   const zoneTex = ringTexture(); const padTex = padTexture(); const dronePadTex = dronePadTexture(); const beltTex = beltTexture(); const belt2Tex = belt2Texture(); const arrowTex = arrowTexture()
@@ -712,6 +735,44 @@ export async function createWorld(canvas, onProgress) {
     if (!v) return
     scene.remove(v.pivot)
     workerViews.delete(id)
+  }
+
+  // Autonomous Heavy Tanks (Loop 3 blueprint + 愛)
+  const tankViews = new Map()
+  const tankHullMat = new THREE.MeshStandardMaterial({ color: '#4c5e42', roughness: 0.5, metalness: 0.35 })
+  const tankGoldMat = new THREE.MeshStandardMaterial({ color: '#ffd166', roughness: 0.35, metalness: 0.6, emissive: '#5a3a00', emissiveIntensity: 0.3 })
+  const tankTreadMat = new THREE.MeshStandardMaterial({ color: '#262c32', roughness: 0.8, metalness: 0.2 })
+  const tankCoreMat = new THREE.MeshBasicMaterial({ color: '#ff85d0' })
+  function makeTankView(tk) {
+    const g = new THREE.Group()
+    const hull = new THREE.Group()
+    const body = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.95, 3.2), tankHullMat)
+    body.position.y = 0.85; body.castShadow = true; body.receiveShadow = true
+    const front = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.45, 0.7), tankGoldMat)
+    front.position.set(0, 0.88, 1.55); front.rotation.x = 0.35
+    const tL = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.75, 3.6), tankTreadMat); tL.position.set(-1.3, 0.42, 0); tL.castShadow = true
+    const tR = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.75, 3.6), tankTreadMat); tR.position.set(1.3, 0.42, 0); tR.castShadow = true
+    hull.add(body, front, tL, tR)
+    const turret = new THREE.Group(); turret.position.set(0, 1.45, -0.1)
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.8, 1.9), tankHullMat); cap.castShadow = true
+    const trim = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.16, 2.02), tankGoldMat); trim.position.y = 0.32
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), tankCoreMat); core.position.set(0, 0.72, -0.1)
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 2.6, 10).rotateX(Math.PI / 2), tankTreadMat)
+    barrel.position.set(0, 0.08, 1.9); barrel.castShadow = true
+    const muzzle = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.24, 0.36, 10).rotateX(Math.PI / 2), tankGoldMat)
+    muzzle.position.set(0, 0.08, 3.2)
+    turret.add(cap, trim, core, barrel, muzzle)
+    const ringM = zoneRing(2.4, '#ff85d0'); ringM.material.blending = THREE.AdditiveBlending; ringM.position.y = 0.06
+    g.add(hull, turret, ringM)
+    g.position.set(tk.x, 0, tk.z)
+    scene.add(g)
+    return { g, hull, turret, barrel, muzzle, core, ringM, yaw: tk.dir || 0, tyaw: tk.turret || 0 }
+  }
+  function dropTankView(id) {
+    const v = tankViews.get(id)
+    if (!v) return
+    scene.remove(v.g)
+    tankViews.delete(id)
   }
 
   // ---- characters
@@ -959,6 +1020,9 @@ export async function createWorld(canvas, onProgress) {
     }
     for (const id of [...views.keys()]) dropView(id)
     for (const id of [...workerViews.keys()]) dropWorkerView(id)
+    for (const id of [...tankViews.keys()]) dropTankView(id)
+    for (const b of promoBeams) b.m.visible = false
+    fireworks.length = 0
     flyers.length = 0; debris.length = 0; fires.length = 0
     cam.first = true; cam.free = false; cam.shake = 0; cam.focus = null
     button.visible = buttonRing.visible = sim.phase === 'found'
@@ -1115,11 +1179,18 @@ export async function createWorld(canvas, onProgress) {
         break
       }
       case 'merchantUp': {
-        const col = e.idx < 3 ? MAT_COLORS[e.idx] : '#d68cff'
-        ring(e.x, e.z, 7 + e.lv * 0.6, 0.9, col)
-        sparkle(e.x, 1.6, e.z, col, 35, 6)
-        sparkle(e.x, 1.6, e.z, '#ffd166', 25, 5)
-        audio.sfx('levelUp', 0.9, 0.05)
+        const col = e.idx === 4 ? '#42d4f4' : e.idx === 3 ? '#d68cff' : MAT_COLORS[e.idx]
+        const big = e.first || e.lv === 4 || e.lv === 6 || e.lv === 10
+        ring(e.x, e.z, 8 + e.lv * 0.8, 1.0, col)
+        ring(e.x, e.z, 13 + e.lv * 0.8, 1.25, '#ffd166')
+        pillar(e.x, e.z, big ? 2.4 : 1.4, big ? 2.6 : 1.3, col)
+        sparkle(e.x, 1.8, e.z, col, big ? 55 : 35, big ? 7.5 : 6)
+        sparkle(e.x, 1.8, e.z, '#ffd166', big ? 45 : 25, big ? 6.5 : 5)
+        if (big && !e.first) {
+          launchFireworks(e.x, e.z, 3, 5.5, audio)
+          cam.shake = Math.min(1, cam.shake + 0.32)
+          audio.sfx('promoteFanfare', 0.95, 0.2)
+        } else if (!e.first) audio.sfx('levelUp', 0.9, 0.05)
         break
       }
       case 'merchantPick': {
@@ -1148,10 +1219,34 @@ export async function createWorld(canvas, onProgress) {
         break
       }
       case 'workerPromote': {
-        ring(e.x, e.z, 6.2, 0.85, '#ffd166')
-        sparkle(e.x, 1.6, e.z, '#ffd166', 28, 5.5)
-        sparkle(e.x, 1.6, e.z, e.shop < 3 ? MAT_COLORS[e.shop] : '#d68cff', 16, 4.5)
-        audio.sfx('levelUp', 0.75, 0.1)
+        const col = e.shop === 4 ? '#42d4f4' : e.shop === 3 ? '#d68cff' : MAT_COLORS[e.shop]
+        const wv = e.w && workerViews.get(e.w.id)
+        if (wv) wv.promoT = e.first ? 2.6 : 1.35
+        if (e.first) {
+          // ULTRA-FLASHY FIRST PROMOTION SPECTACLE!!
+          pillar(e.x, e.z, 3.2, 3.4, '#ffd166')
+          pillar(e.x, e.z, 1.8, 2.8, '#ff85d0')
+          ring(e.x, e.z, 12, 0.95, '#ffffff')
+          ring(e.x, e.z, 20, 1.25, '#ffd166')
+          ring(e.x, e.z, 28, 1.55, col)
+          sparkle(e.x, 1.6, e.z, '#ffd166', 70, 9.5)
+          sparkle(e.x, 1.8, e.z, '#ff6eb4', 45, 8.5)
+          sparkle(e.x, 1.8, e.z, '#66e3ff', 45, 8.5)
+          sparkle(e.x, 2.0, e.z, '#ffffff', 35, 7.5)
+          const fl = flashes.find((q) => q.t <= 0) || flashes[0]
+          fl.l.position.set(e.x, 5, e.z); fl.l.color.set('#ffe066'); fl.l.intensity = 120; fl.t = 1.6
+          launchFireworks(e.x, e.z, 5, 8.0, audio)
+          cam.shake = Math.min(1, cam.shake + 0.55)
+          audio.sfx('promoteFanfare', 1, 0)
+        } else {
+          pillar(e.x, e.z, 1.25, 1.15, '#ffd166')
+          ring(e.x, e.z, 6.5, 0.8, '#ffd166')
+          ring(e.x, e.z, 9.5, 1.05, col)
+          sparkle(e.x, 1.6, e.z, '#ffd166', 32, 6)
+          sparkle(e.x, 1.6, e.z, col, 20, 5)
+          sparkle(e.x, 1.8, e.z, '#ffffff', 12, 4.5)
+          audio.sfx('levelUp', 0.8, 0.1)
+        }
         break
       }
       case 'workerLeave': {
@@ -1169,6 +1264,34 @@ export async function createWorld(canvas, onProgress) {
         sparkle(e.x, 1.5, e.z, '#42d4f4', 36, 6)
         sparkle(e.x, 1.5, e.z, '#ffd166', 24, 5)
         audio.sfx('aiBoot', 1, 0)
+        break
+      }
+      case 'workerLove': {
+        ring(e.x, e.z, 5.5, 0.75, '#ff85d0')
+        sparkle(e.x, 1.6, e.z, '#ff85d0', 26, 4.5)
+        sparkle(e.x, 1.6, e.z, '#ffd166', 14, 3.5)
+        audio.sfx('psiAi', 0.75, 0.06)
+        break
+      }
+      case 'tankSpawn': {
+        pillar(e.x, e.z, 2.6, 2.4, '#ff85d0')
+        ring(e.x, e.z, 12, 1.1, '#ffd166')
+        sparkle(e.x, 1.6, e.z, '#ff85d0', 45, 7)
+        sparkle(e.x, 1.6, e.z, '#ffd166', 45, 7)
+        audio.sfx('promoteFanfare', 0.95, 0)
+        break
+      }
+      case 'tankBlast': {
+        const M = sim.mountains[e.m]
+        if (M) {
+          const step = Math.max(1, Math.ceil(e.idxs.length / 40))
+          e.idxs.forEach((j, k) => { if (k % step === 0) throwDebris(M, j, from, 0.7); removeInstance(M, j) })
+          if (M.remaining === 0) { for (const m of pileMesh[M.i]) m.visible = false }
+        }
+        puff(e.fx, 1.8, e.fz, '#ffe0a0', 6, 1.4)
+        explosion(e.x, e.z, 5.5)
+        ring(e.x, e.z, 12, 0.85, '#ff6a1e')
+        if (near(sim, e.x, e.z, 70)) audio.sfx('explosion', 0.55, 0.12)
         break
       }
       case 'blueprint': {
@@ -1446,10 +1569,17 @@ export async function createWorld(canvas, onProgress) {
       for (const w of sim.workers) {
         let wv = workerViews.get(w.id)
         if (!wv) { wv = makeWorkerView(w); workerViews.set(w.id, wv) }
-        wv.pivot.position.set(w.x, 0, w.z)
+        let hopY = 0; let promoSc = 1
+        if (wv.promoT > 0) {
+          wv.promoT = Math.max(0, wv.promoT - dt)
+          hopY = Math.abs(Math.sin(wv.promoT * 9)) * Math.min(1.4, wv.promoT * 0.9)
+          promoSc = 1 + Math.min(0.4, wv.promoT * 0.25)
+          if (Math.random() < dt * 22) sparks.spawn(w.x + (Math.random() - 0.5) * 0.9, 0.6 + hopY + Math.random(), w.z + (Math.random() - 0.5) * 0.9, 0, 2.2, 0, 0.6, 0.26, 0.03, '#ffd166', '#ff85d0', 0.95, 0, 0)
+        }
+        wv.pivot.position.set(w.x, hopY, w.z)
         wv.yaw = lerpAngle(wv.yaw, w.dir || 0, Math.min(1, dt * 12))
         wv.pivot.rotation.y = wv.yaw
-        const sc = 0.84 + Math.min(9, w.lv - 1) * 0.025
+        const sc = (0.84 + Math.min(9, w.lv - 1) * 0.025) * promoSc
         wv.pivot.scale.setScalar(sc)
         wv.play(w.moving ? 'run' : 'idle', w.moving ? Math.min(2.4, 1.3 + (w.lv - 1) * 0.12) : 1)
         wv.ringM.rotation.z += dt * (w.robo ? 3.2 : w.lv >= 6 ? 2.2 : 1.0)
@@ -1470,6 +1600,26 @@ export async function createWorld(canvas, onProgress) {
           for (let i = 0; i < showN; i++) dynPush(w.cargo[i], w.x + sn * 0.45, 0.95 + i * 0.24, w.z + cs * 0.45, 0, i * 1.4 + w.dir, 0, 0.56)
         }
         wv.mixer.update(dt)
+      }
+    }
+    // autonomous heavy tanks (Loop 3+)
+    if (sim.tanks) {
+      const aliveT = new Set(sim.tanks.map((t) => t.id))
+      for (const id of [...tankViews.keys()]) if (!aliveT.has(id)) dropTankView(id)
+      for (const tk of sim.tanks) {
+        let tv = tankViews.get(tk.id)
+        if (!tv) { tv = makeTankView(tk); tankViews.set(tk.id, tv) }
+        tv.g.position.set(tk.x, 0, tk.z)
+        tv.yaw = lerpAngle(tv.yaw, tk.dir || 0, Math.min(1, dt * 6))
+        tv.hull.rotation.y = tv.yaw
+        tv.tyaw = lerpAngle(tv.tyaw, tk.turret || 0, Math.min(1, dt * 8))
+        tv.turret.rotation.y = tv.tyaw
+        const rec = (tk.kick || 0) * 0.45
+        tv.barrel.position.z = 1.9 - rec
+        tv.muzzle.position.z = 3.2 - rec
+        tv.core.rotation.y += dt * 3.5
+        tv.ringM.rotation.z -= dt * 1.4
+        if (tk.moving && Math.random() < dt * 12) puff(tk.x - Math.sin(tv.yaw) * 1.4, 0.25, tk.z - Math.cos(tv.yaw) * 1.4, '#b8ae9c', 1, 0.8)
       }
     }
     linkN = 0
@@ -1720,6 +1870,26 @@ export async function createWorld(canvas, onProgress) {
       if (r.t >= 1) { r.m.visible = false; continue }
       const e = 1 - Math.pow(1 - r.t, 3)
       r.m.scale.setScalar(0.3 + e * r.r); r.m.material.opacity = 1 - r.t
+    }
+    for (const b of promoBeams) {
+      if (!b.m.visible) continue
+      b.t += dt / b.dur
+      if (b.t >= 1) { b.m.visible = false; continue }
+      const pulse = 1 + 0.22 * Math.sin(b.t * 28)
+      const fade = b.t < 0.15 ? b.t / 0.15 : 1 - (b.t - 0.15) / 0.85
+      b.m.scale.set(b.r * pulse * (0.65 + 0.55 * fade), 1, b.r * pulse * (0.65 + 0.55 * fade))
+      b.m.rotation.y += dt * 2.6
+      b.m.material.opacity = fade * 0.82
+    }
+    for (let i = fireworks.length - 1; i >= 0; i--) {
+      const fw = fireworks[i]
+      fw.t -= dt
+      if (fw.t > 0) continue
+      fireworks.splice(i, 1)
+      sparkle(fw.x, fw.y, fw.z, fw.color, 44, 8.5)
+      sparkle(fw.x, fw.y, fw.z, '#ffffff', 18, 6.5)
+      ring(fw.x, fw.z, 9.5, 0.85, fw.color)
+      if (fw.audio) fw.audio.sfx('psiAi', 0.45, 0.08)
     }
     for (const f of flashes) { if (f.t > 0) { f.t -= dt; f.l.intensity *= Math.exp(-dt * 7); if (f.t <= 0) f.l.intensity = 0 } }
     smoke.update(dt); sparks.update(dt)

@@ -579,11 +579,14 @@ export const psiRate = (sim) => PSI.baseRate * Math.pow(1.14, sim.psi.lvPow) * (
 
 export function psiUpgradeVisible(sim, u) {
   if (!u.bp) return true
-  return !!(sim.blueprints && sim.blueprints[u.bp]) || (u.id === 'explosion' && sim.psi.explosion)
+  if (u.id === 'explosion' && sim.psi.explosion) return true
+  if (u.id === 'tank' && sim.tanks && sim.tanks.length > 0) return true
+  return !!(sim.blueprints && sim.blueprints[u.bp])
 }
 export function psiUpgradeMax(sim, id) {
   const def = PSI.upgrades.find((u) => u.id === id)
   if (!def) return 0
+  if (id === 'spd') return Infinity
   if ((id === 'dur' || id === 'pow') && ((sim.blueprints && sim.blueprints.psiBook) || (sim.research && sim.research.lv >= 1))) {
     return def.costs.length   // expanded from 10 to 15 via research / Curse Enhancement Blueprint!
   }
@@ -595,10 +598,12 @@ export function psiLevel(sim, id) {
     case 'dur': return P.lvDur
     case 'pow': return P.lvPow
     case 'rng': return P.lvRng
+    case 'spd': return P.lvSpd || 0
     case 'infuse': return P.infuse ? 1 : 0
     case 'overdrive': return P.overdrive ? 1 : 0
     case 'auto': return P.auto ? 1 : 0
     case 'explosion': return P.explosion ? 1 : 0
+    case 'tank': return sim.tanks ? sim.tanks.length : 0
     default: return 0
   }
 }
@@ -606,12 +611,21 @@ export function psiUpgradeCost(sim, id) {
   const def = PSI.upgrades.find((u) => u.id === id)
   if (!def || !psiUpgradeVisible(sim, def)) return null
   const lv = psiLevel(sim, id)
+  if (id === 'spd') return { cur: def.cur, cost: PSI.spdCost(lv) }
   if (lv >= psiUpgradeMax(sim, id)) return null
   return { cur: def.cur, cost: def.costs[lv] }
 }
 export function canAffordPsi(sim, id) {
   const c = psiUpgradeCost(sim, id)
   return !!c && sim.psi[c.cur] >= c.cost
+}
+function spawnTank(sim) {
+  const n = sim.tanks.length
+  const x = -8 + n * 8; const z = -20.5
+  const t = { id: sim.nextTankId++, x, z, dir: Math.PI, turret: Math.PI, m: -1, cool: 0.6, moving: false, kick: 0 }
+  sim.tanks.push(t)
+  emit(sim, { type: 'tankSpawn', tank: t, x, z })
+  return t
 }
 export function buyPsiUpgrade(sim, id) {
   const c = psiUpgradeCost(sim, id)
@@ -621,10 +635,12 @@ export function buyPsiUpgrade(sim, id) {
   if (id === 'dur') { P.lvDur++; P.energy = Math.min(psiMaxEnergy(sim), P.energy + 6) }
   else if (id === 'pow') P.lvPow++
   else if (id === 'rng') P.lvRng++
+  else if (id === 'spd') P.lvSpd = (P.lvSpd || 0) + 1
   else if (id === 'infuse') P.infuse = true
   else if (id === 'overdrive') P.overdrive = true
   else if (id === 'auto') { P.auto = true; P.exhausted = false; P.energy = psiMaxEnergy(sim) }
   else if (id === 'explosion') { P.explosion = true; P.exCd = 0 }
+  else if (id === 'tank') spawnTank(sim)
   emit(sim, { type: 'psiUpgrade', id })
   return true
 }
@@ -1467,6 +1483,9 @@ export function throwMolotov(sim) {
 }
 
 export function bagCap(sim) { return sim.pack2 ? PLAYER.packCap : sim.vacuum ? PLAYER.vacCap : PLAYER.handCap }
+export function playerSpeed(sim) {
+  return PLAYER.speed * (sim.boots2 ? PLAYER.boots2 : sim.boots ? PLAYER.boots : 1) * (1 + (sim.psi ? (sim.psi.lvSpd || 0) * PSI.spdStep : 0))
+}
 
 function bestPsiTarget(sim, type, x, z) {
   return bestImportantTarget(sim, type, x, z)
@@ -1558,7 +1577,7 @@ function stepPlayer(sim, input, dt) {
   const l = hyp(input.mx, input.mz)
   P.moving = l > 0.1
   if (P.moving) {
-    const k = (Math.min(1, l) / l) * PLAYER.speed * (sim.boots2 ? PLAYER.boots2 : sim.boots ? PLAYER.boots : 1)
+    const k = (Math.min(1, l) / l) * playerSpeed(sim)
     P.x += input.mx * k * dt; P.z += input.mz * k * dt
     P.dir = Math.atan2(input.mx, input.mz)
     collide(sim, P, 0.45)
@@ -1679,16 +1698,43 @@ export function aiEduLv(sim) { return sim.merchants && sim.merchants[4] ? sim.me
 export function promoteChance(sim) {
   return Math.min(0.85, MERCHANT.basePromoteChance + (aiEduLv(sim) - 1) * MERCHANT.aiEduPromoteStep)
 }
-export function promoteCap(sim, shop = 0) {
-  const aiLv = aiEduLv(sim)
-  const base = Math.min(MERCHANT.maxLv, MERCHANT.basePromoteCap + (aiLv - 1))
-  if (shop === 4) return Math.min(MERCHANT.maxLv, Math.max(base, aiLv + 1))
-  return base
+export function workerLoveBonus(lv) {
+  const i = Math.min(MERCHANT.loveBoostByLv.length - 1, Math.max(0, (lv | 0) - 1))
+  return MERCHANT.loveBoostByLv[i]
+}
+export function workerPromoteCap(lv) {
+  if (lv >= MERCHANT.maxLv) return 0
+  const i = Math.min(MERCHANT.promoteCapByLv.length - 1, Math.max(0, (lv | 0) - 1))
+  return MERCHANT.promoteCapByLv[i]
+}
+export function workerPromoteChance(sim, w) {
+  if (!w || w.robo || w.lv >= MERCHANT.maxLv) return 0
+  return Math.min(workerPromoteCap(w.lv), promoteChance(sim) + (w.loveBoost || 0))
+}
+export function canGiftLove(sim, w) {
+  if (sim.loop < 3 || !w || w.robo || w.lv >= MERCHANT.maxLv) return false
+  if (!sim.psi || sim.psi.ai < 1) return false
+  return workerPromoteChance(sim, w) < workerPromoteCap(w.lv) - 0.0005
+}
+export function giftLoveToWorker(sim, workerId) {
+  if (sim.loop < 3 || !sim.workers) return false
+  const w = sim.workers.find((x) => x.id === workerId)
+  if (!canGiftLove(sim, w)) return false
+  sim.psi.ai -= 1
+  const cap = workerPromoteCap(w.lv)
+  const base = promoteChance(sim)
+  const add = workerLoveBonus(w.lv)
+  w.loveBoost = Math.min(Math.max(0, cap - base), (w.loveBoost || 0) + add)
+  emit(sim, { type: 'workerLove', w, shop: w.shop, lv: w.lv, pct: Math.round(workerPromoteChance(sim, w) * 100), x: w.x, z: w.z })
+  return true
+}
+export function maxHireLv(sim) {
+  return Math.min(MERCHANT.maxHireLvCap, MERCHANT.baseHireLv + Math.floor((aiEduLv(sim) - 1) / 3))
 }
 export function hireLevel(sim, idx) {
   const m = sim.merchants && sim.merchants[idx]
   if (!m) return 1
-  return Math.min(MERCHANT.maxHireLv, Math.max(1, m.lv))   // Lv 1..3 only; Lv 4+ must evolve organically!
+  return Math.min(maxHireLv(sim), Math.max(1, m.lv))   // Lv 3 -> up to Lv 5 with AI Stall education!
 }
 export function hireCost(sim, idx) {
   return MERCHANT.hireCosts[hireLevel(sim, idx) - 1]
@@ -1751,7 +1797,7 @@ export function hireWorker(sim, idx, opts = {}) {
   const lv = hireLevel(sim, idx)
   const pos = workerHomeSpot(idx, slot)
   const w = {
-    id: sim.nextWorkerId++, shop: idx, lv, robo: false,
+    id: sim.nextWorkerId++, shop: idx, lv, robo: false, loveBoost: 0,
     x: pos.x, z: pos.z, dir: 0, moving: false,
     st: idx >= 3 ? 'ai' : 'toM', m: -1, cargo: [], grabAcc: 0,
     actT: idx === 3 ? 0.4 + (slot % 4) * 0.25 : idx === 4 ? 1.5 + (slot % 5) * 0.4 : 0,
@@ -1771,21 +1817,23 @@ export function hireWorkers(sim, idx, count = 5) {
   return n
 }
 function promoteWorker(sim, w) {
-  const cap = promoteCap(sim, w.shop)
-  if (w.robo || w.lv >= cap) return false
-  w.lv = Math.min(cap, w.lv + 1)
+  if (w.robo || w.lv >= MERCHANT.maxLv) return false
+  w.lv = Math.min(MERCHANT.maxLv, w.lv + 1)
   w.life = MERCHANT.shiftDur
   w.maxLife = MERCHANT.shiftDur
+  sim.stats.promoted = (sim.stats.promoted || 0) + 1
+  const first = sim.stats.promoted === 1
   const shop = sim.merchants[w.shop]
-  if (w.lv > shop.lv) {
+  const shopUp = w.lv > shop.lv
+  if (shopUp) {
     shop.lv = w.lv
     if (w.shop < 3 && sim.devs[w.shop]) sim.devs[w.shop].cap = MERCHANT.caps[w.lv - 1]
-    emit(sim, { type: 'merchantUp', idx: w.shop, lv: w.lv, x: shop.hx, z: shop.hz })
+    emit(sim, { type: 'merchantUp', idx: w.shop, lv: w.lv, x: shop.hx, z: shop.hz, first })
   }
-  emit(sim, { type: 'workerPromote', w, shop: w.shop, lv: w.lv, x: w.x, z: w.z })
+  emit(sim, { type: 'workerPromote', w, shop: w.shop, lv: w.lv, x: w.x, z: w.z, first, shopUp })
   return true
 }
-const BP_ORDER = ['hyperCrane', 'hyperCannon', 'explosion', 'psiBook']
+const BP_ORDER = ['hyperCrane', 'hyperCannon', 'explosion', 'tank', 'psiBook']
 function discoverBlueprint(sim, x, z) {
   const next = BP_ORDER.find((k) => !sim.blueprints[k])
   if (next) {
@@ -1815,7 +1863,7 @@ function addResearch(sim, pts) {
 function stepAiBot(sim, dt) {
   const A = sim.aiBot
   if (sim.loop < 3 || !A || !A.active) return
-  const speed = PLAYER.speed * (sim.boots2 ? PLAYER.boots2 : sim.boots ? PLAYER.boots : 1)
+  const speed = playerSpeed(sim)
   const cap = bagCap(sim)
   const pickInterval = sim.vacuum ? 1 / PLAYER.vacRate : PLAYER.handHold
   const giveInterval = sim.vacuum ? 0.07 : 0.14
@@ -2013,8 +2061,7 @@ function stepWorkers(sim, dt) {
     if (!w.robo && Number.isFinite(w.life)) {
       w.life -= dt
       if (w.life <= 0) {
-        const cap = promoteCap(sim, w.shop)
-        if (w.lv < cap && Math.random() < pChance) {
+        if (w.lv < MERCHANT.maxLv && Math.random() < workerPromoteChance(sim, w)) {
           promoteWorker(sim, w)
         } else {
           for (const t of w.cargo) {
@@ -2169,6 +2216,64 @@ function stepWorkers(sim, dt) {
   }
 }
 
+function stepTanks(sim, dt) {
+  if (!sim.tanks || !sim.tanks.length) return
+  const spd = PSI.tank.speed * Math.min(2.2, researchBoost(sim))
+  for (const tk of sim.tanks) {
+    tk.moving = false
+    tk.cool -= dt
+    tk.kick = Math.max(0, (tk.kick || 0) - dt * 3)
+    let M = sim.mountains[tk.m]
+    if (!M || !M.unlocked || M.remaining <= 0) {
+      let best = -1; let bd = 1e9
+      for (const N of sim.mountains) {
+        if (!N.unlocked || N.remaining <= 0) continue
+        const dd = hyp(N.x - tk.x, N.z - tk.z) - N.curR
+        if (dd < bd) { bd = dd; best = N.i }
+      }
+      tk.m = best; M = sim.mountains[tk.m]
+    }
+    if (!M) continue
+    const dx = tk.x - M.x; const dz = tk.z - M.z
+    const d = hyp(dx, dz) || 1
+    const wantR = M.curR + 7.5
+    tk.turret = Math.atan2(M.x - tk.x, M.z - tk.z)
+    if (d > wantR + 2.5) {
+      tk.moving = true
+      steerTo(sim, tk, M.x + (dx / d) * wantR, M.z + (dz / d) * wantR, spd, dt, M.i)
+    } else {
+      // Gently patrol around the mountain rim while shelling it
+      const ang = Math.atan2(dz, dx) + 0.38 * dt
+      tk.moving = true
+      steerTo(sim, tk, M.x + Math.cos(ang) * wantR, M.z + Math.sin(ang) * wantR, spd * 0.45, dt, M.i)
+    }
+    if (tk.cool <= 0 && d <= wantR + 12) {
+      tk.cool = PSI.tank.rate
+      tk.kick = 1
+      const power = Math.round(PSI.tank.blastN * researchBoost(sim))
+      const maxSafe = M.treasureAlive ? Math.max(0, M.treasureRank - M.removed) : M.remaining
+      const count = Math.min(power, maxSafe > 0 ? maxSafe : M.remaining)
+      if (count > 0) {
+        const idxs = []
+        let removed = 0
+        for (let j = 0; j < M.vn && removed < count; j++) {
+          if (!M.alive[j]) continue
+          while (M.stock[j] > 0 && removed < count) {
+            const gone = takeOff(M, j)
+            removed++
+            if (gone) idxs.push(j)
+          }
+        }
+        sim.stats.blasted += removed
+        const sx = M.x + (Math.random() - 0.5) * M.curR * 0.7
+        const sz = M.z + (Math.random() - 0.5) * M.curR * 0.7
+        emit(sim, { type: 'tankBlast', tank: tk, m: M.i, idxs, n: removed, fx: tk.x, fz: tk.z, x: sx, z: sz })
+        afterRemoval(sim, M)
+      }
+    }
+  }
+}
+
 function stepMerchants(sim, dt) {
   if (sim.loop < 3 || !sim.merchants) return
   for (let idx = 0; idx < sim.merchants.length; idx++) {
@@ -2241,7 +2346,7 @@ export function createSim(save, opts = {}) {
     stage: 1,   // 1 first mountain only, 2 the next three, 3 everything
     bag: [],
     vacuum: false, boots: false, boots2: false, pack2: false, turbo: 0, boost: 1, blastN: 0,
-    psi: { unlocked: false, energy: 0, exhausted: false, omoi: 0, ai: 0, lvDur: 0, lvPow: 0, lvRng: 0, infuse: false, overdrive: false, auto: false, explosion: false, exCd: 0, pityAi: 0, active: false, beamM: -1, acc: 0 },
+    psi: { unlocked: false, energy: 0, exhausted: false, omoi: 0, ai: 0, lvDur: 0, lvPow: 0, lvRng: 0, lvSpd: 0, infuse: false, overdrive: false, auto: false, explosion: false, exCd: 0, pityAi: 0, active: false, beamM: -1, acc: 0 },
     aiBot: { active: false, x: AI_BOT_POS.x, z: AI_BOT_POS.z, dir: Math.PI, moving: false, sucking: false, st: 'idle', m: -1, cargo: [], actT: 0, autoDst: 0 },
     merchants: [
       ...DEALERS.map((p, i) => ({ idx: i, lv: 1, x: p.hx, z: p.hz, hx: p.hx, hz: p.hz, dir: 0.5, moving: false, m: -1, acc: 0, skillT: 2, aiT: 10, fxT: 0 })),
@@ -2250,8 +2355,10 @@ export function createSim(save, opts = {}) {
     ],
     workers: [],
     nextWorkerId: 1,
+    tanks: [],
+    nextTankId: 1,
     roboMedals: 0,
-    blueprints: { hyperCrane: false, hyperCannon: false, explosion: false, psiBook: false },
+    blueprints: { hyperCrane: false, hyperCannon: false, explosion: false, tank: false, psiBook: false },
     research: { lv: 0, prog: 0, need: RESEARCH.costFor(0) },
     player: { x: SPAWN.x, z: SPAWN.z, dir: Math.PI, moving: false, sucking: false, pickT: 0, giveT: 0, near: -1, nearNode: 0 },
     mountains: MOUNTAINS.map((def, i) => makeMountain(def, i, loop)),
@@ -2300,6 +2407,7 @@ export function step(sim, input, dt) {
   if (sim.psi && sim.psi.exCd > 0) sim.psi.exCd = Math.max(0, sim.psi.exCd - dt)
   stepAiBot(sim, dt)
   stepWorkers(sim, dt)
+  stepTanks(sim, dt)
   stepMerchants(sim, dt)
   stepCourier(sim, dt)
   // a treasure that a machine picked up must not get lost on a route that leads nowhere
@@ -2350,10 +2458,11 @@ export function toSave(sim) {
   const P = sim.psi
   return {
     v: 5, loop: sim.loop, t: Math.round(sim.t), mats, bag: sim.bag.slice(), vac: sim.vacuum ? 1 : 0, bt: sim.boots ? 1 : 0, bt2: sim.boots2 ? 1 : 0, pk2: sim.pack2 ? 1 : 0, tb: sim.turbo, bl: sim.blastN,
-    psi: { u: P.unlocked ? 1 : 0, e: r1(P.energy), o: P.omoi, a: P.ai, d: P.lvDur, p: P.lvPow, r: P.lvRng, inf: P.infuse ? 1 : 0, ov: P.overdrive ? 1 : 0, au: P.auto ? 1 : 0, ex: P.explosion ? 1 : 0, pit: P.pityAi },
+    psi: { u: P.unlocked ? 1 : 0, e: r1(P.energy), o: P.omoi, a: P.ai, d: P.lvDur, p: P.lvPow, r: P.lvRng, sp: P.lvSpd || 0, inf: P.infuse ? 1 : 0, ov: P.overdrive ? 1 : 0, au: P.auto ? 1 : 0, ex: P.explosion ? 1 : 0, pit: P.pityAi },
     ai: sim.aiBot ? { a: sim.aiBot.active ? 1 : 0, x: r1(sim.aiBot.x), z: r1(sim.aiBot.z) } : undefined,
     mr: sim.merchants ? sim.merchants.map((m) => m.lv) : undefined,
-    wk: sim.workers && sim.workers.length ? sim.workers.map((w) => ({ s: w.shop, l: w.lv, t: w.robo ? -1 : r1(w.life), sl: w.slot, rb: w.robo ? 1 : 0 })) : undefined,
+    wk: sim.workers && sim.workers.length ? sim.workers.map((w) => ({ s: w.shop, l: w.lv, t: w.robo ? -1 : r1(w.life), sl: w.slot, rb: w.robo ? 1 : 0, lb: w.loveBoost ? Math.round(w.loveBoost * 100) : 0 })) : undefined,
+    tk: sim.tanks ? sim.tanks.length : 0,
     rm: sim.roboMedals || 0,
     bp: sim.blueprints ? { ...sim.blueprints } : undefined,
     rs: sim.research ? { l: sim.research.lv, p: r1(sim.research.prog) } : undefined,
@@ -2390,7 +2499,7 @@ function applySave(sim, s) {
     const q = s.psi
     Object.assign(sim.psi, {
       unlocked: !!q.u, energy: Math.max(0, q.e || 0), omoi: Math.max(0, q.o | 0), ai: Math.max(0, q.a | 0),
-      lvDur: Math.max(0, q.d | 0), lvPow: Math.max(0, q.p | 0), lvRng: Math.max(0, q.r | 0),
+      lvDur: Math.max(0, q.d | 0), lvPow: Math.max(0, q.p | 0), lvRng: Math.max(0, q.r | 0), lvSpd: Math.max(0, q.sp | 0),
       infuse: !!q.inf, overdrive: !!q.ov, auto: !!q.au, explosion: !!q.ex, exCd: 0, pityAi: Math.max(0, q.pit | 0),
     })
   }
@@ -2409,7 +2518,7 @@ function applySave(sim, s) {
     })
   }
   sim.roboMedals = Math.max(0, s.rm | 0)
-  if (s.bp && sim.blueprints) Object.assign(sim.blueprints, { hyperCrane: !!s.bp.hyperCrane, hyperCannon: !!s.bp.hyperCannon, explosion: !!s.bp.explosion, psiBook: !!s.bp.psiBook })
+  if (s.bp && sim.blueprints) Object.assign(sim.blueprints, { hyperCrane: !!s.bp.hyperCrane, hyperCannon: !!s.bp.hyperCannon, explosion: !!s.bp.explosion, tank: !!s.bp.tank, psiBook: !!s.bp.psiBook })
   if (Array.isArray(s.wk)) {
     for (const o of s.wk) {
       const shop = Math.min(4, Math.max(0, o.s | 0))
@@ -2418,7 +2527,7 @@ function applySave(sim, s) {
       const robo = !!o.rb
       const pos = workerHomeSpot(shop, slot)
       sim.workers.push({
-        id: sim.nextWorkerId++, shop, lv, robo,
+        id: sim.nextWorkerId++, shop, lv, robo, loveBoost: Math.max(0, (o.lb | 0) / 100),
         x: pos.x, z: pos.z, dir: 0, moving: false,
         st: shop >= 3 ? 'ai' : 'toM', m: -1, cargo: [], grabAcc: 0,
         actT: shop >= 3 ? 0.5 : 0,
@@ -2427,6 +2536,8 @@ function applySave(sim, s) {
       })
     }
   }
+  const tkN = Math.min(3, Math.max(0, s.tk | 0))
+  for (let i = 0; i < tkN; i++) spawnTank(sim)
   if (s.rs && sim.research) {
     sim.research.lv = Math.min(RESEARCH.maxLv, Math.max(0, s.rs.l | 0))
     sim.research.prog = Math.max(0, s.rs.p || 0)

@@ -5,8 +5,8 @@
 import {
   createSim, step, build, setRecipe, throwMolotov, buildCost, buildCount, buildMax, buildVisible, canAfford, canPlace, canTarget, setTo, setFilter, setMountain, moveDev, removeDev,
   mountainHas, bagCap, takes, room, toSave, isInlet, totalRemaining, clogged,
-  nearMystic, nearAiBot, wakeAiBot, maxTotalWorkers, totalWorkerCount, shopWorkerCount, hireLevel, hireCost, canHireWorker, hireWorker, hireWorkers, promoteChance, promoteCap, roboizeWorker, canRoboizeWorker, researchBoost, researchRangeMult, researchPsiMult,
-  unlockPsi, buyPsiUpgrade, psiUpgradeMax, infuseDev, castExplosion, psiRate, psiMaxEnergy, psiReach, displayCount, beltCost, devReach, devMaxRange, devVcap,
+  nearMystic, nearAiBot, wakeAiBot, maxTotalWorkers, totalWorkerCount, shopWorkerCount, maxHireLv, hireLevel, hireCost, canHireWorker, hireWorker, hireWorkers, promoteChance, workerLoveBonus, workerPromoteCap, workerPromoteChance, giftLoveToWorker, roboizeWorker, canRoboizeWorker, researchBoost, researchRangeMult, researchPsiMult,
+  unlockPsi, buyPsiUpgrade, psiUpgradeMax, psiUpgradeCost, playerSpeed, infuseDev, castExplosion, psiRate, psiMaxEnergy, psiReach, displayCount, beltCost, devReach, devMaxRange, devVcap,
 } from '../js/sim.js'
 import { BUILDS, SPEC, FLOOR, DEALERS, MYSTIC_POS, AI_BOT_POS, MERCHANT, RESEARCH, ITEM_TYPES, PSI, recipesOf, infuseCostOf } from '../js/data.js'
 
@@ -438,18 +438,28 @@ if (process.argv.includes('--units')) {
     // Leveling up any shop raises global cap by +2 per level-up
     sim.merchants[0].lv = 2; sim.merchants[4].lv = 3
     ok('each shop level-up increases global worker cap by +2', maxTotalWorkers(sim) === 50 + (1 + 2) * 2, `cap=${maxTotalWorkers(sim)}`)
-    // Direct hiring is capped at Lv 3 even when shop is Lv 6!
-    sim.merchants[0].lv = 6
-    ok('direct hiring caps at Lv 3 (Lv 4+ must evolve organically)', hireLevel(sim, 0) === 3)
-    const hiredLv3 = hireWorker(sim, 0)
-    ok('hiring at Lv6 shop spawns a Lv3 worker', hiredLv3 && hiredLv3.lv === 3)
-    // AI Stall (shop 4) raises promotion chance and promotion cap & produces Robo-Medals
-    sim.workers.length = 0
+    // Direct hiring starts capped at Lv 3, and AI Stall education expands it to Lv 4 (AI Lv4+) -> Lv 5 (AI Lv7+)!
     sim.merchants[4].lv = 1
-    const ch1 = promoteChance(sim); const cap1 = promoteCap(sim, 0)
+    sim.merchants[0].lv = 6
+    ok('direct hiring starts capped at Lv 3 (Lv 4+ evolve organically)', maxHireLv(sim) === 3 && hireLevel(sim, 0) === 3)
+    const hiredLv3 = hireWorker(sim, 0)
+    ok('hiring at Lv6 shop with AI Lv1 spawns a Lv3 worker', hiredLv3 && hiredLv3.lv === 3)
+    // AI Stall (shop 4) raises promotion chance and direct-hire level (3 -> 4 -> 5), with NO promotion cap up to Lv10!
+    sim.workers.length = 0
+    const ch1 = promoteChance(sim)
+    sim.merchants[4].lv = 4
+    ok('AI Stall Lv4 expands direct-hire cap to Lv 4', maxHireLv(sim) === 4 && hireLevel(sim, 0) === 4)
     sim.merchants[4].lv = 7
-    const ch7 = promoteChance(sim); const cap7 = promoteCap(sim, 0)
-    ok('AI Stall level raises promotion chance & promotion cap (Lv4 -> Lv10)', ch7 > ch1 && cap1 === 4 && cap7 === 10, `ch=${(ch1 * 100).toFixed(0)}%->${(ch7 * 100).toFixed(0)}% cap=${cap1}->${cap7}`)
+    const ch7 = promoteChance(sim)
+    ok('AI Stall Lv7 raises promotion chance & expands direct-hire cap to Lv 5', ch7 > ch1 && maxHireLv(sim) === 5 && hireLevel(sim, 0) === 5, `ch=${(ch1 * 100).toFixed(0)}%->${(ch7 * 100).toFixed(0)}% hireMax=3->5`)
+    // Verify promotion is NOT capped by AI Stall Lv1 (can promote from Lv4 -> Lv5 -> Lv10 freely!)
+    sim.merchants[4].lv = 1
+    const freePromoW = hireWorker(sim, 0); freePromoW.lv = 9; freePromoW.life = 0.05
+    const origRand0 = Math.random; Math.random = () => 0.05
+    run(sim, 0.2)
+    Math.random = origRand0
+    ok('promotion has no AI Stall cap (Lv9 promotes to Lv10 even at AI Lv1)', freePromoW.lv === 10)
+    sim.merchants[4].lv = 7
     const aiW = hireWorker(sim, 4)
     const med0 = sim.roboMedals
     aiW.actT = 0.05; run(sim, 0.2)
@@ -468,9 +478,9 @@ if (process.argv.includes('--units')) {
     const cW = hireWorker(sim, 3); cW.lv = 6; cW.life = 100
     const origRand = Math.random
     Math.random = () => 0.01   // triggers goods, core, love, and blueprint discovery!
-    for (let k = 0; k < 4; k++) { cW.actT = 0.02; run(sim, 0.08) }
+    for (let k = 0; k < 5; k++) { cW.actT = 0.02; run(sim, 0.08) }
     Math.random = origRand
-    ok('Lv6+ Curse Shop workers discover all 4 Blueprints (Hyper Crane, Hyper Cannon, Explosion, Curse Tome)', sim.blueprints.hyperCrane && sim.blueprints.hyperCannon && sim.blueprints.explosion && sim.blueprints.psiBook)
+    ok('Lv6+ Curse Shop workers discover all 5 Blueprints (Hyper Crane, Hyper Cannon, Explosion, Tank, Curse Tome)', sim.blueprints.hyperCrane && sim.blueprints.hyperCannon && sim.blueprints.explosion && sim.blueprints.tank && sim.blueprints.psiBook)
     // Hyper Crane & Hyper Cannon buildable in Loop 3 once blueprint discovered
     const hcDef = BUILDS.find((b) => b.id === 'hyperCrane')
     const hcnDef = BUILDS.find((b) => b.id === 'hyperCannon')
@@ -483,15 +493,41 @@ if (process.argv.includes('--units')) {
     const rCap0 = buildMax(sim, hcDef); const rReach0 = devReach(hCrane, sim); const rPsi0 = psiRate(sim)
     run(sim, 22)
     ok('Research increases caps, crane range, machine speed, and Curse Power', sim.research.lv >= 1 && buildMax(sim, hcDef) > rCap0 && devReach(hCrane, sim) > rReach0 && researchBoost(sim) > 1 && psiRate(sim) > rPsi0 && psiUpgradeMax(sim, 'pow') === 15, `resLv=${sim.research.lv} reach=${rReach0.toFixed(1)}->${devReach(hCrane, sim).toFixed(1)}`)
-    // Grand Magic "Explosion": learned with 愛 after Blueprint discovery, obliterates mountain safely!
-    sim.psi.unlocked = true; sim.psi.ai = 20
-    ok('Grand Magic Explosion learned with 愛', buyPsiUpgrade(sim, 'explosion') && sim.psi.explosion)
+    // Grand Magic "Explosion" & Autonomous Heavy Tank each cost 50 愛!
+    sim.psi.unlocked = true; sim.psi.ai = 49
+    ok('Explosion & Tank require 50 愛 (49 fails)', !buyPsiUpgrade(sim, 'explosion') && !buyPsiUpgrade(sim, 'tank'))
+    sim.psi.ai = 120
+    ok('Grand Magic Explosion learned for 50 愛', buyPsiUpgrade(sim, 'explosion') && sim.psi.explosion && sim.psi.ai === 70)
     const rem0 = M0.remaining
-    ok('castExplosion blasts massive junk safely', castExplosion(sim) === '' && M0.remaining <= rem0 - 1500, `${rem0} -> ${M0.remaining}`)
-    // Save / load preserves Loop 3 Robo-Medals, Blueprints, Robo-Workers, Explosion, 5 shops, and Research
+    ok('castExplosion blasts massive junk safely', castExplosion(sim) === '' && M0.remaining <= rem0 - 3000, `${rem0} -> ${M0.remaining}`)
+    // Autonomous Heavy Tank deployed for 50 愛: moves autonomously & shells mountains continuously!
+    ok('Autonomous Heavy Tank deployed for 50 愛', buyPsiUpgrade(sim, 'tank') && sim.tanks.length === 1 && sim.psi.ai === 20)
+    const tx0 = sim.tanks[0].x; const tz0 = sim.tanks[0].z; const remBeforeTank = M0.remaining
+    run(sim, 6)
+    ok('Autonomous Tank moves on its own and blasts mountain junk over time', hyp(sim.tanks[0].x - tx0, sim.tanks[0].z - tz0) > 1 && M0.remaining <= remBeforeTank - 300, `moved=${hyp(sim.tanks[0].x - tx0, sim.tanks[0].z - tz0).toFixed(1)} rem=${remBeforeTank}->${M0.remaining}`)
+    // Worker Love Gift: Lv1 +10%, Lv9 +1%, Lv7/8/9 caps at 90%/80%/70%
+    sim.merchants[4].lv = 1
+    const lv1W = hireWorker(sim, 1); lv1W.lv = 1
+    const lv9W = hireWorker(sim, 1); lv9W.lv = 9
+    const p1Before = workerPromoteChance(sim, lv1W)
+    const p9Before = workerPromoteChance(sim, lv9W)
+    sim.psi.ai = 100
+    ok('Gifting 愛 to Lv1 worker adds +10%', giftLoveToWorker(sim, lv1W.id) && Math.abs(workerPromoteChance(sim, lv1W) - (p1Before + 0.10)) < 0.001, `${(p1Before * 100).toFixed(0)}%->${(workerPromoteChance(sim, lv1W) * 100).toFixed(0)}%`)
+    ok('Gifting 愛 to Lv9 worker adds +1%', giftLoveToWorker(sim, lv9W.id) && Math.abs(workerPromoteChance(sim, lv9W) - (p9Before + 0.01)) < 0.001)
+    ok('Lv7/8/9 promotion rate ceilings are 90% / 80% / 70%', workerPromoteCap(7) === 0.9 && workerPromoteCap(8) === 0.8 && workerPromoteCap(9) === 0.7)
+    for (let k = 0; k < 60; k++) giftLoveToWorker(sim, lv9W.id)
+    ok('Lv9 worker promotion rate stops cleanly at 70% cap', Math.abs(workerPromoteChance(sim, lv9W) - 0.70) < 0.001, `pct=${(workerPromoteChance(sim, lv9W) * 100).toFixed(0)}%`)
+    // Infinite Move Speed upgrade with 想い (accelerating cost)
+    const spd0 = playerSpeed(sim)
+    const cSpd0 = psiUpgradeCost(sim, 'spd').cost
+    sim.psi.omoi = 100000
+    for (let k = 0; k < 12; k++) buyPsiUpgrade(sim, 'spd')
+    const cSpd12 = psiUpgradeCost(sim, 'spd').cost
+    ok('Infinite Speed upgrade raises playerSpeed with accelerating 想い cost', !Number.isFinite(psiUpgradeMax(sim, 'spd')) && playerSpeed(sim) > spd0 * 2.5 && cSpd12 > cSpd0 * 50, `spd=${spd0.toFixed(1)}->${playerSpeed(sim).toFixed(1)} cost=${cSpd0}->${cSpd12}`)
+    // Save / load preserves Loop 3 Robo-Medals, Blueprints, Robo-Workers, Love boosts, Tanks, Infinite Speed, Explosion, and Research
     const s = JSON.parse(JSON.stringify(toSave(sim)))
     const sim2 = createSim(s)
-    ok('Loop 3 save/load keeps Robo-Medals, Blueprints, Robo-Workers, Explosion, and Research', sim2.roboMedals === sim.roboMedals && sim2.blueprints.hyperCrane && sim2.blueprints.explosion && sim2.psi.explosion && sim2.workers.some((w) => w.robo && w.lv === 5) && sim2.research.lv === sim.research.lv)
+    ok('Loop 3 save/load keeps Tanks, Infinite Speed, Love boosts, Blueprints, and Research', sim2.roboMedals === sim.roboMedals && sim2.blueprints.tank && sim2.tanks.length === 1 && sim2.psi.lvSpd === 12 && sim2.psi.explosion && sim2.workers.some((w) => w.loveBoost > 0) && sim2.research.lv === sim.research.lv)
   }
   process.exit()
 }

@@ -2,7 +2,7 @@
 import { messages } from './i18n.js'
 import {
   createSim, step, build, throwMolotov, buildCost, canPlace, canTarget, canAfford, setTo, setFilter, setMountain, setRecipe, moveDev, removeDev,
-  inletAt, isInlet, distToDev, toSave, nearButton, nearMystic, nearAiBot, wakeAiBot, hireWorker, hireWorkers, roboizeWorker, researchRangeMult, mountainEmpty, beltCost,
+  inletAt, isInlet, distToDev, toSave, nearButton, nearMystic, nearAiBot, wakeAiBot, hireWorker, hireWorkers, roboizeWorker, giftLoveToWorker, researchRangeMult, mountainEmpty, beltCost,
   unlockPsi, buyPsiUpgrade, infuseDev, castExplosion, displayCount,
 } from './sim.js'
 import { createWorld } from './world.js'
@@ -125,6 +125,13 @@ const ui = createUI(text, {
   },
   roboize: (wid) => {
     if (roboizeWorker(sim, wid)) {
+      handleEvents()
+      ui.state.asig = ''
+      saveT = Math.min(saveT, 1)
+    } else audio.sfx('error', 0.7)
+  },
+  giftLove: (wid) => {
+    if (giftLoveToWorker(sim, wid)) {
       handleEvents()
       ui.state.asig = ''
       saveT = Math.min(saveT, 1)
@@ -513,7 +520,7 @@ async function beginGame(data, loop = 1) {
     world.showVacpack(sim.vacuum)
     ending = null; tool = null; selected = null; fly = null; awake = null
     world.setGhost(null)
-    ui.closePanels(); ui.setTool(null, sim); ui.caption(null); ui.showAwake(null)
+    ui.closePanels(); ui.setTool(null, sim); ui.caption(null); ui.showAwake(null); ui.showPromoBanner(null)
     for (const id of ['#title', '#result', '#pause', '#letterbox', '#credits', '#treasure', '#awake', '#intro']) ui.show(id, false)
     ui.renderText()
     saveT = 20
@@ -645,21 +652,42 @@ function handleEvents() {
         break
       case 'merchantUp': {
         const nm = e.idx === 4 ? text.t('merchant_4') : e.idx === 3 ? text.t('merchant_3') : text.t('name_dealer' + e.idx)
-        ui.toast('toast_merchant_up', { name: nm, lv: e.lv, rank: text.t('rank_' + e.lv) }, 'big')
+        const rk = text.t('rank_' + e.lv)
+        ui.toast('toast_merchant_up', { name: nm, lv: e.lv, rank: rk }, 'big')
+        if (!e.first && (e.lv === 4 || e.lv === 6 || e.lv === 10)) {
+          flash(e.lv === 10 ? 0.65 : 0.35)
+          ui.showPromoBanner(text.t('promo_mile_tag'), text.t('promo_mile_title', { name: nm, lv: e.lv, rank: rk }), text.t('promo_mile_' + e.lv), e.lv === 10)
+        }
         saveT = Math.min(saveT, 1)
         break
       }
-      case 'workerPromote':
-        if (e.lv <= sim.merchants[e.shop].lv) {
-          const nm = e.shop === 4 ? text.t('merchant_4') : e.shop === 3 ? text.t('merchant_3') : text.t('name_dealer' + e.shop)
-          ui.toast('toast_worker_promote', { name: nm, lv: e.lv, rank: text.t('rank_' + e.lv) }, 'good')
+      case 'workerPromote': {
+        const nm = e.shop === 4 ? text.t('merchant_4') : e.shop === 3 ? text.t('merchant_3') : text.t('name_dealer' + e.shop)
+        const rk = text.t('rank_' + e.lv)
+        if (e.first) {
+          flash(0.7)
+          world.cam.focus = { x: e.x, z: e.z }
+          focusT = 2.8
+          ui.showPromoBanner(text.t('promo_first_tag'), text.t('promo_first_title'), text.t('promo_first_sub', { name: nm, lv: e.lv, rank: rk }), true)
+        } else if (e.lv <= sim.merchants[e.shop].lv) {
+          ui.toast('toast_worker_promote', { name: nm, lv: e.lv, rank: rk }, 'good')
         }
         break
+      }
       case 'workerRobo': {
         const nm = e.shop === 4 ? text.t('merchant_4') : e.shop === 3 ? text.t('merchant_3') : text.t('name_dealer' + e.shop)
         ui.toast('toast_worker_robo', { name: nm, lv: e.lv }, 'big')
         break
       }
+      case 'workerLove': {
+        const nm = e.shop === 4 ? text.t('merchant_4') : e.shop === 3 ? text.t('merchant_3') : text.t('name_dealer' + e.shop)
+        ui.toast('toast_worker_love', { name: nm, lv: e.lv, pct: e.pct }, 'ai')
+        break
+      }
+      case 'tankSpawn':
+        flash(0.5)
+        ui.toast('toast_tank_spawn', undefined, 'big')
+        break
       case 'blueprint':
         ui.toast('toast_blueprint', { name: text.t('bp_' + e.id) }, 'big')
         ui.state.bsig = ''; ui.state.psig = ''
@@ -878,7 +906,7 @@ if (location.hostname === '127.0.0.1' || location.hostname === 'localhost') {
   window.__game = {
     get sim() { return sim }, get world() { return world }, get mode() { return mode }, get tool() { return tool }, get selected() { return selected }, ui, audio,
     build: (id, o) => build(sim, id, { free: true, ...o }),
-    api: { setTo, setFilter, setMountain, setRecipe, moveDev, removeDev, canPlace, canTarget, AUTO, unlockPsi, buyPsiUpgrade, infuseDev, wakeAiBot, hireWorker, hireWorkers, roboizeWorker, castExplosion },
+    api: { setTo, setFilter, setMountain, setRecipe, moveDev, removeDev, canPlace, canTarget, AUTO, unlockPsi, buyPsiUpgrade, infuseDev, wakeAiBot, hireWorker, hireWorkers, roboizeWorker, giftLoveToWorker, castExplosion },
     select, startBuild, confirmTool, beginGame, talkMystic, talkAiBot,
     setClearedLoop: (n) => { clearedLoop = n; ui.titleReady(!!saved, clearedLoop) },
     reloadFromSave: () => beginGame(JSON.parse(JSON.stringify(toSave(sim)))),

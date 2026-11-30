@@ -101,6 +101,19 @@ export function createAudio() {
       })
       return true
     }
+    if (name === 'promoteFanfare') {
+      // Grand arcade promotion fanfare: snappy rising triplet -> huge C major 9th brass/chime burst + sparkle cascade
+      const intro = [[523.25, 0, 0.13], [659.25, 0.11, 0.13], [783.99, 0.22, 0.13], [1046.5, 0.34, 0.22], [987.77, 0.52, 0.14], [1046.5, 0.64, 1.35]]
+      for (const [f, off, d] of intro) {
+        note(f, now + off, d, 'triangle', 0.34)
+        note(f * 0.5, now + off, d, 'sawtooth', 0.09)
+        note(f * 2, now + off, d * 0.8, 'sine', 0.12)
+      }
+      const chord = [523.25, 659.25, 783.99, 1046.5, 1174.66, 1318.51]
+      for (const f of chord) note(f, now + 0.64, 1.4, 'triangle', 0.16)
+      ;[1567.98, 2093.0, 2637.02, 3135.96].forEach((f, i) => note(f, now + 0.72 + i * 0.075, 0.55, 'sine', 0.09))
+      return true
+    }
     return false
   }
 

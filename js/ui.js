@@ -1,6 +1,6 @@
 // HUD, build menu, device card, manage panel, world labels and overlays. DOM only; text always comes from the dictionary.
 import { ITEM_TYPES, MAT_IDS, MAT_COLORS, CAT_COLORS, GOOD_ICONS, BUILDS, SPEC, AUTO, NM, NS, MYSTIC_POS, AI_STALL_POS, PSI, MERCHANT, RESEARCH, devColor, recipesOf, isCrane, isCannon, isHopper, isBelt, isBeltId, infuseCostOf } from './data.js'
-import { bagCap, buildCost, buildCount, buildMax, buildVisible, canAfford, canTarget, isInlet, mountainEmpty, totalRemaining, beltCost, displayCount, psiMaxEnergy, psiReach, psiRate, psiLevel, psiUpgradeCost, psiUpgradeVisible, psiUpgradeMax, canAffordPsi, maxTotalWorkers, totalWorkerCount, shopWorkerCount, hireLevel, hireCost, canHireWorker, promoteChance, promoteCap, roboCost, canRoboizeWorker } from './sim.js'
+import { bagCap, buildCost, buildCount, buildMax, buildVisible, canAfford, canTarget, isInlet, mountainEmpty, totalRemaining, beltCost, displayCount, psiMaxEnergy, psiReach, psiRate, psiLevel, psiUpgradeCost, psiUpgradeVisible, psiUpgradeMax, canAffordPsi, maxTotalWorkers, totalWorkerCount, shopWorkerCount, maxHireLv, hireLevel, hireCost, canHireWorker, promoteChance, workerLoveBonus, workerPromoteChance, canGiftLove, roboCost, canRoboizeWorker } from './sim.js'
 
 const $ = (s) => document.querySelector(s)
 const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e }
@@ -298,17 +298,17 @@ export function createUI(text, actions) {
     const tot = totalWorkerCount(sim)
     const maxTot = maxTotalWorkers(sim)
     const pPct = Math.round(promoteChance(sim) * 100)
-    const pCap = promoteCap(sim, 0)
+    const hMax = maxHireLv(sim)
     const wMinLife = shops.map((i) => {
       const ws = (sim.workers || []).filter((w) => w.shop === i && !w.robo && Number.isFinite(w.life))
       return ws.length ? Math.ceil(Math.min(...ws.map((w) => w.life))) : -1
     })
-    const rosterSig = (sim.workers || []).filter((w) => w.lv >= 3 || w.robo).map((w) => `${w.id}:${w.lv}:${w.robo ? 'R' : Math.ceil(w.life)}`).join(',')
+    const rosterSig = (sim.workers || []).map((w) => `${w.id}:${w.lv}:${w.robo ? 'R' : Math.ceil(w.life)}:${Math.round((w.loveBoost || 0) * 100)}`).join(',')
     const R = sim.research
     const sig = [
       text.locale, sim.loop, sim.vacuum ? 1 : 0, sim.pack2 ? 1 : 0, sim.boots ? 1 : 0, sim.boots2 ? 1 : 0,
       sim.aiBot && sim.aiBot.active ? 1 : 0,
-      tot, maxTot, sim.roboMedals || 0, pPct, pCap,
+      tot, maxTot, sim.roboMedals || 0, sim.psi ? sim.psi.ai : 0, pPct, hMax,
       ...(sim.merchants || []).map((m) => m.lv),
       ...wCounts, ...wMinLife, rosterSig,
       shops.map((i) => (canHireWorker(sim, i) ? 1 : 0)).join(''),
@@ -322,8 +322,8 @@ export function createUI(text, actions) {
     const sum = el('div', 'acard sumcard')
     sum.append(
       el('h3', '', t('allies_summary', { cur: tot, max: maxTot, medals: sim.roboMedals || 0 })),
-      el('div', 'astat', t('allies_edu', { pct: pPct, cap: pCap })),
-      el('p', '', t('worker_hire_cap_note')),
+      el('div', 'astat', t('allies_edu', { pct: pPct, hlv: hMax })),
+      el('p', '', t('worker_hire_cap_note', { hlv: hMax })),
     )
     list.append(sum)
     // AI Robot card
@@ -382,22 +382,32 @@ export function createUI(text, actions) {
         : i === 3 ? t('worker_stat_curse', { n, lv: mr.lv, rank })
         : t('worker_stat_ai', { n, lv: mr.lv, rank })
       card.append(h, btns, el('div', 'astat', stat), el('p', '', t('merchant_m' + i + '_d')))
-      if (wMinLife[i] >= 0) card.append(el('div', 'amilestone', t('worker_shift_left', { s: wMinLife[i], pct: pPct, cap: promoteCap(sim, i) })))
-      // Roster of Lv 3+ / Robo-ized workers at this shop so player can pick a specific worker to Robo-ize!
-      const elig = (sim.workers || []).filter((w) => w.shop === i && (w.lv >= 3 || w.robo)).sort((a, b) => (b.robo ? 1 : 0) - (a.robo ? 1 : 0) || b.lv - a.lv)
+      if (wMinLife[i] >= 0) card.append(el('div', 'amilestone', t('worker_shift_left', { s: wMinLife[i], pct: pPct })))
+      // Roster of active workers at this shop: gift Love (Lv 1..9) to raise promotion %, or Robo-ize (Lv 3+) for eternal life!
+      const elig = (sim.workers || []).filter((w) => w.shop === i).sort((a, b) => (b.robo ? 1 : 0) - (a.robo ? 1 : 0) || b.lv - a.lv)
       if (elig.length) {
         const roster = el('div', 'wroster')
-        for (const w of elig.slice(0, 12)) {
+        for (const w of elig.slice(0, 18)) {
           const ch = el('span', 'wchip' + (w.robo ? ' robo' : w.lv >= 4 ? ' hi' : ''))
           if (w.robo) {
             ch.textContent = `${t('robo_tag')} Lv${w.lv}`
           } else {
-            const rc = roboCost(w)
-            ch.append(document.createTextNode(`Lv${w.lv}(${Math.ceil(w.life)}s)`))
-            const rb = el('button', 'robobtn', t('robo_btn', { m: rc.medals }))
-            rb.disabled = !canRoboizeWorker(sim, w)
-            rb.onclick = () => actions.roboize && actions.roboize(w.id)
-            ch.append(rb)
+            const wPct = Math.round(workerPromoteChance(sim, w) * 100)
+            ch.append(document.createTextNode(`Lv${w.lv}(${Math.ceil(w.life)}s)${w.lv < 10 ? ` ${wPct}%` : ''}`))
+            if (w.lv < 10) {
+              const addPct = Math.round(workerLoveBonus(w.lv) * 100)
+              const lb = el('button', 'lovebtn', t('love_btn', { p: addPct }))
+              lb.disabled = !canGiftLove(sim, w)
+              lb.onclick = () => actions.giftLove && actions.giftLove(w.id)
+              ch.append(lb)
+            }
+            if (w.lv >= 3) {
+              const rc = roboCost(w)
+              const rb = el('button', 'robobtn', t('robo_btn', { m: rc.medals }))
+              rb.disabled = !canRoboizeWorker(sim, w)
+              rb.onclick = () => actions.roboize && actions.roboize(w.id)
+              ch.append(rb)
+            }
           }
           roster.append(ch)
         }
@@ -413,8 +423,9 @@ export function createUI(text, actions) {
     const sum = $('#psi-summary')
     const list = $('#psi-list')
     const rLv = sim.research ? sim.research.lv : 0
-    const bpSig = sim.blueprints ? `${sim.blueprints.explosion ? 1 : 0}${sim.blueprints.psiBook ? 1 : 0}` : ''
-    const sig = [text.locale, P.omoi, P.ai, P.lvDur, P.lvPow, P.lvRng, P.infuse ? 1 : 0, P.overdrive ? 1 : 0, P.auto ? 1 : 0, P.explosion ? 1 : 0, rLv, bpSig].join('|')
+    const bpSig = sim.blueprints ? `${sim.blueprints.explosion ? 1 : 0}${sim.blueprints.tank ? 1 : 0}${sim.blueprints.psiBook ? 1 : 0}` : ''
+    const tkN = sim.tanks ? sim.tanks.length : 0
+    const sig = [text.locale, P.omoi, P.ai, P.lvDur, P.lvPow, P.lvRng, P.lvSpd || 0, P.infuse ? 1 : 0, P.overdrive ? 1 : 0, P.auto ? 1 : 0, P.explosion ? 1 : 0, tkN, rLv, bpSig].join('|')
     if (sig === state.psig) return
     state.psig = sig
     sum.textContent = ''
@@ -444,7 +455,8 @@ export function createUI(text, actions) {
         const ok = !max && canAffordPsi(sim, u.id)
         const card = el('div', 'pcard' + (cur === 'ai' ? ' ai-card' : '') + (max ? ' done' : ok ? ' can' : ''))
         const h = el('h3', '', t('psi_' + u.id))
-        if (lim > 1) h.append(el('small', '', `Lv ${lv}/${lim}`))
+        if (!Number.isFinite(lim)) h.append(el('small', '', `Lv ${lv} (∞)`))
+        else if (lim > 1) h.append(el('small', '', `Lv ${lv}/${lim}`))
         const btn = el('button', '', max ? t('psi_btn_done') : cur === 'ai' ? t('psi_btn_learn') : t('psi_btn_up'))
         btn.disabled = !ok
         btn.onclick = () => actions.buyPsi && actions.buyPsi(u.id)
@@ -869,8 +881,23 @@ export function createUI(text, actions) {
     show('#result', true)
   }
 
+  let promoTimer = null
+  function showPromoBanner(tag, title, sub, isFirst = false) {
+    const b = $('#promo-banner')
+    if (!tag) { b.classList.add('hidden'); return }
+    b.classList.toggle('first', !!isFirst)
+    $('#promo-tag').textContent = tag
+    $('#promo-title').textContent = title
+    $('#promo-sub').textContent = sub || ''
+    b.classList.remove('hidden')
+    const box = b.querySelector('.promo-box')
+    box.style.animation = 'none'; void box.offsetWidth; box.style.animation = ''
+    if (promoTimer) clearTimeout(promoTimer)
+    promoTimer = setTimeout(() => { b.classList.add('hidden'); promoTimer = null }, isFirst ? 4400 : 3200)
+  }
+
   return {
-    renderText, toast, gain, lack, update, openPanel, closePanels, setBuildTab, show, setLoading, titleReady, showTreasure, showAwake, creditLine, showResult,
+    renderText, toast, gain, lack, update, openPanel, closePanels, setBuildTab, show, setLoading, titleReady, showTreasure, showAwake, showPromoBanner, creditLine, showResult,
     showDevice, setTool, showIntro, caption, devName, mountainName, buildName,
     get panelOpen() { return state.build || state.manage || !!state.dev },
     get device() { return state.dev },

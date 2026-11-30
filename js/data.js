@@ -160,15 +160,20 @@ export const PSI = {
   infuseDroneCapMult: 2, // drones & hoppers: 2x capacity
   infuseCarrierSpd: 1.5, // carriers: extra 1.5x speed on top of 4x
   infuseDropMult: 1.2,   // processors/presses/refineries: 1.2x 想い & 愛 drop rate
-  explosion: { baseN: 1600, cd: 12 },   // Grand Magic "Explosion" (Loop 3 blueprint + 愛)
+  explosion: { baseN: 3200, cd: 12 },          // Grand Magic "Explosion" (Loop 3 blueprint + 50 愛)
+  tank: { speed: 9.5, rate: 1.8, blastN: 420 }, // Autonomous Heavy Tank (Loop 3 blueprint + 50 愛)
+  spdStep: 0.15,                               // +15% move speed per infinite speed level
+  spdCost: (lv) => Math.round(10 * Math.pow(1.48, lv) + lv * lv * 3),
   upgrades: [
     { id: 'dur', cur: 'omoi', max: 10, costs: [9, 15, 24, 36, 54, 78, 108, 150, 210, 285, 380, 500, 650, 840, 1080] },
     { id: 'pow', cur: 'omoi', max: 10, costs: [12, 21, 33, 48, 72, 102, 144, 195, 270, 360, 480, 640, 840, 1100, 1420] },
     { id: 'rng', cur: 'omoi', max: 6, costs: [15, 30, 54, 90, 150, 240] },
+    { id: 'spd', cur: 'omoi', max: Infinity },
     { id: 'infuse', cur: 'ai', max: 1, costs: [2] },
     { id: 'overdrive', cur: 'ai', max: 1, costs: [3] },
     { id: 'auto', cur: 'ai', max: 1, costs: [5] },
-    { id: 'explosion', cur: 'ai', max: 1, costs: [8], bp: 'explosion' },
+    { id: 'explosion', cur: 'ai', max: 1, costs: [50], bp: 'explosion' },
+    { id: 'tank', cur: 'ai', max: 3, costs: [50, 75, 110], bp: 'tank' },
   ],
 }
 
@@ -217,18 +222,19 @@ export const TURBO_STEP = 0.3   // every turbo level makes robots and machines t
 
 // Loop 3+ Part-Time Workers, Robo-ization, AI Education & Curse Blueprints (5 shops: 0 Silver, 1 Copper, 2 Plastic, 3 Curse, 4 AI Stall).
 // Shared global worker cap = 50 + sum(shop.lv - 1) * 2.
-// Direct hiring is capped at Lv 3 (min(3, shop.lv)); Lv 4+ must evolve organically via shift-end promotion!
+// Direct hiring starts capped at Lv 3 and rises up to Lv 5 via AI Stall Education Power (Lv 6+ always evolve organically!).
+// All workers can promote all the way to Lv 10 without any promotion cap.
 // ALL non-robo workers expire after shiftDur (45s). Lv 3+ workers can be Robo-ized using Robo-Medals (made at AI Stall)
 // to gain eternal life (never expire), at the trade-off that Robo-ized workers never promote/evolve further.
 export const MERCHANT = {
   maxLv: 10,
-  maxHireLv: 3,
+  baseHireLv: 3,
+  maxHireLvCap: 5,
   baseGlobalCap: 50,
   capPerLevelUp: 2,
   shiftDur: 45,              // seconds per shift for all non-robo workers (even Lv 10!)
   basePromoteChance: 0.30,   // base 30% chance to promote on shift end
   aiEduPromoteStep: 0.04,    // +4% promotion chance per AI Stall Lv above 1 (up to 66% at AI Lv 10)
-  basePromoteCap: 4,         // base promotion ceiling (AI Stall Lv 1 -> Lv 4; +1 per AI Stall Lv up to Lv 10)
   caps: [12, 30, 60, 100, 150, 220, 320, 460, 650, 1000],
   rateMult: [1, 2.2, 4, 7, 12, 20, 34, 55, 85, 130],
   // Haul worker (shops 0..2) stats by worker level (1..10): Lv 1 ≈ crane+cannon (~200 items/min)
@@ -249,12 +255,18 @@ export const MERCHANT = {
   aiResearchRate: [0, 0, 0, 0, 0, 1.4, 2.8, 5.2, 9.0, 15.0],                     // Lv 6+ research pts/s
   // Shop 4 (AI Stall) worker production: Robo-Medals + Education Power (boosts promotion rate & cap across all shops!)
   aiMedalInterval: [14, 11, 8.5, 6.5, 5.0, 3.8, 2.9, 2.2, 1.6, 1.1],
-  // Hire cost for direct hire (Lv 1, Lv 2, Lv 3 only — Lv 4+ cannot be hired directly!)
+  // Hire cost for direct hire (Lv 1..3 initially, expandable to Lv 4..5 via AI Stall education!)
   hireCosts: [
     { mat: 30, omoi: 0 },   // Lv 1 派遣バイト
     { mat: 65, omoi: 0 },   // Lv 2 ベテラン派遣
     { mat: 120, omoi: 0 },  // Lv 3 リーダー
+    { mat: 220, omoi: 0 },  // Lv 4 主任（AI教育 Lv4+で雇用解放）
+    { mat: 380, omoi: 0 },  // Lv 5 係長（AI教育 Lv7+で雇用解放）
   ],
+  // Love gift promotion bonus per worker Lv 1..9 (Lv1: +10%, ..., Lv9: +1%)
+  loveBoostByLv: [0.10, 0.09, 0.08, 0.07, 0.06, 0.05, 0.04, 0.03, 0.01],
+  // Promotion rate ceiling per worker Lv 1..9 (Lv1..6: 100%, Lv7: 90%, Lv8: 80%, Lv9: 70%)
+  promoteCapByLv: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.90, 0.80, 0.70],
   // Robo-ization cost (available for any worker Lv >= 3): eternal life, stops further evolution
   roboCost: (lv) => ({ medals: Math.max(1, (lv | 0) - 2), mat: (lv | 0) * 40 }),
 }
