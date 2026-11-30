@@ -1,0 +1,492 @@
+// HUD, build menu, device card, manage panel, world labels and overlays. DOM only; text always comes from the dictionary.
+import { ITEM_TYPES, MAT_IDS, MAT_COLORS, CAT_COLORS, GOOD_ICONS, BUILDS, SPEC, AUTO, NM, NS, devColor, recipesOf } from './data.js'
+import { bagCap, buildCost, buildCount, buildVisible, canAfford, canTarget, isInlet, mountainEmpty, totalRemaining, beltCost } from './sim.js'
+
+const $ = (s) => document.querySelector(s)
+const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e }
+
+export function fmtTime(sec) {
+  const s = Math.max(0, Math.floor(sec)); const m = Math.floor(s / 60)
+  return `${m}:${String(s % 60).padStart(2, '0')}`
+}
+const ICON = { decS: 'decomposer', decC: 'decomposer', decP: 'decomposer', decL: 'refinery', autoCarrier: 'carrier', omniVac: 'robovac' }
+const DEC_MAT = { decS: 0, decC: 1, decP: 2, decL: 3 }
+const HINT = { carrier: 'carrier', autoCarrier: 'carrier', drone: 'carrier', belt: 'belt', hopper: 'hopper', crane: 'crane', cannon: 'cannon', robovac: 'vac', omniVac: 'vac', press: 'mach', assembler: 'mach' }
+const WARN = new Set(['noTarget', 'noAccept', 'noReach', 'noItems', 'queueFull'])
+const HAS_FILTER = new Set(['carrier', 'autoCarrier', 'drone', 'belt', 'cannon', 'crane', 'robovac', 'omniVac'])
+const HAS_TO = new Set(['carrier', 'autoCarrier', 'drone', 'cannon', 'crane', 'robovac', 'omniVac', 'press', 'assembler'])
+
+export function createUI(text, actions) {
+  const t = (k, v) => text.t(k, v)
+  const state = { build: false, manage: false, sig: '', bsig: '', dsig: '', goal: '', hudT: 0, panelT: 0, gains: 0, lastMats: new Array(NS).fill(-1), prompt: '', dev: null, tool: '' }
+  const labels = new Map()
+  const labelsRoot = $('#labels'); const gainsRoot = $('#gains')
+  const matEls = [...document.querySelectorAll('#mats .mat')]
+  // liquid and the four goods get their chips here: they only show once the last mountains are open
+  for (let m = 3; m < NS; m++) {
+    const chip = el('div', 'mat extra hidden'); chip.dataset.m = m
+    const icon = m === 3 ? el('i', 'ingot') : el('i', 'gicon', GOOD_ICONS[m - 4])
+    chip.append(icon, el('b', '', '0')); $('#mats').append(chip); matEls.push(chip)
+  }
+
+  // ---------------- names
+  const devName = (d) => (d.kind === 'dealer' ? t('name_dealer' + d.mat) : d.kind === 'furnace' ? t('name_furnace') + (d.no > 1 ? ' ' + d.no : '') : d.kind === 'autoCarrier' ? t('name_autoCarrier', { n: d.no }) : d.kind === 'robovac' ? t('name_robovac', { n: d.no }) : d.kind === 'omniVac' ? t('name_omniVac', { n: d.no }) : t('name_' + d.kind, { n: d.no }))
+  const mountainName = (i) => (i === 9 ? t('name_mountainMega') : t('name_mountain', { n: i + 1 }))
+  const buildName = (id) => t('build_' + id)
+  const toName = (sim, d) => { if (d.to === AUTO) return t('manage_auto'); const T = sim.byId.get(d.to); return T ? devName(T) : t('dev_unset') }
+  const colorOf = devColor
+  const catName = (c) => t('cat_' + c)
+  const recipeLabel = (d) => { const R = recipesOf(d.kind)[d.recipe]; return catName(ITEM_TYPES[R.out].mat) }
+  const needsText = (R) => R.in.map(([c, n]) => `${catName(c)}×${n}`).join(' + ')
+  function routeText(sim, d) {
+    if (d.proc || d.kind === 'hopper') return ''
+    if (d.mach) return `${recipeLabel(d)} → ${toName(sim, d)}`
+    if (d.kind === 'belt') { const F = sim.byId.get(d.from); return `${F ? devName(F) : t('name_intake')} → ${toName(sim, d)}` }
+    if (d.mobile || d.kind === 'crane') { const M = sim.mountains[d.m]; return `${M ? mountainName(M.i) : t('dev_reachNone')} → ${toName(sim, d)}` }
+    return `→ ${toName(sim, d)}`
+  }
+
+  // ---------------- static text
+  function renderText() {
+    document.documentElement.lang = text.locale
+    document.title = t('title')
+    for (const n of document.querySelectorAll('[data-t]')) n.textContent = t(n.dataset.t)
+    for (const n of document.querySelectorAll('[data-title]')) { n.title = t(n.dataset.title); n.setAttribute('aria-label', t(n.dataset.title)) }
+    for (const n of document.querySelectorAll('[data-lang]')) n.classList.toggle('on', n.dataset.lang === text.locale)
+    const logo = $('#logo'); logo.textContent = ''
+    for (const part of t('title').split(/(?<=[・ ])/)) { const sp = el('span', '', part.trim()); logo.append(sp) }
+    $('#tagline').textContent = t('tagline'); $('#story').textContent = t('story')
+    $('#controls').textContent = document.body.classList.contains('is-touch') ? t('controlsTouch') : t('controlsLine')
+    $('#btn-start').textContent = $('#btn-continue').classList.contains('hidden') ? t('start') : t('newGame')
+    $('#btn-continue').textContent = t('continue')
+    state.sig = ''; state.bsig = ''; state.dsig = ''; state.goal = ''; state.prompt = '\u0000'; state.tool = '\u0000'; state.bagKey = ''
+    for (const l of labels.values()) l.key = ''
+    matEls.forEach((c, m) => { c.title = m < 3 ? t('mat_' + MAT_IDS[m]) : m === 3 ? t('mat_liquid') : catName(m) })
+    if (state.intro) showIntro(state.intro.i, state.intro.n)
+    if (state.caption) caption(state.caption)
+  }
+
+  // ---------------- toasts and gains
+  function toast(key, values, cls = '') {
+    const root = $('#toasts')
+    while (root.children.length >= 3) root.firstChild.remove()
+    const n = el('div', 'toast ' + cls, t(key, values))
+    root.append(n)
+    setTimeout(() => n.remove(), 3400)
+  }
+  function gain(m, n, pos) {
+    matEls[m].classList.remove('bump'); void matEls[m].offsetWidth; matEls[m].classList.add('bump')
+    if (!pos || state.gains > 14 || !actions.toScreen) return
+    const s = actions.toScreen(pos.x, pos.y, pos.z)
+    if (!s) return
+    const g = el('div', 'gain', '+' + n)
+    g.style.setProperty('--c', MAT_COLORS[m])
+    g.style.transform = `translate(${Math.round(s.x + (m - 1) * 34)}px, ${Math.round(s.y)}px)`
+    gainsRoot.append(g); state.gains++
+    setTimeout(() => { g.remove(); state.gains-- }, 950)
+  }
+  function lack(cost, sim) { cost.forEach((c, m) => { if (sim.mats[m] < c) { matEls[m].classList.remove('lack'); void matEls[m].offsetWidth; matEls[m].classList.add('lack') } }) }
+  function costChips(cost, sim) {
+    const costs = el('div', 'costs')
+    cost.forEach((c, m) => {
+      if (m >= 3 && !c) return   // liquid and goods only show where they are needed
+      const chip = el('span', 'cost'); chip.dataset.m = m; chip.dataset.c = c
+      chip.append(m < 4 ? el('i', 'ingot') : el('i', 'gicon', GOOD_ICONS[m - 4]), document.createTextNode(String(c)))
+      if (m >= 4) chip.style.setProperty('--c', CAT_COLORS[m])
+      if (sim && sim.mats[m] < c) chip.classList.add('lack')
+      costs.append(chip)
+    })
+    return costs
+  }
+
+  // ---------------- goal line
+  function goalKey(sim) {
+    const s = sim.stats
+    const carriers = sim.devs.filter((d) => d.kind === 'carrier')
+    if (sim.phase !== 'play') return 'goal_boom'
+    if (s.picked === 0) return 'goal_pick'
+    if (s.given === 0 && s.fed === 0) return 'goal_give'
+    if (!carriers.length) return 'goal_carrier'
+    if (carriers.every((c) => !c.to) && s.fed === 0) return 'goal_wire'
+    if (s.fed === 0) return 'goal_feed'
+    if (!sim.vacuum) return 'goal_vacuum'
+    if (buildCount(sim, 'dec') === 0) return 'goal_dec'
+    if (buildCount(sim, 'robovac') === 0) return 'goal_robovac'
+    if (!s.manage) return 'goal_manage'
+    if (sim.stage < 3) return buildCount(sim, 'crane') === 0 || buildCount(sim, 'cannon') === 0 ? 'goal_free' : 'goal_clear'
+    if (buildCount(sim, 'decL') === 0) return 'goal_liquid'
+    if (buildCount(sim, 'press') === 0 || sim.stats.made === 0) return 'goal_factory'
+    return 'goal_treasure'
+  }
+
+  // ---------------- labels in the world
+  function label(id, cls) {
+    let l = labels.get(id)
+    if (!l) { l = { e: el('div', 'label ' + (cls || '')), key: '', shown: true }; labelsRoot.append(l.e); labels.set(id, l) }
+    l.seen = true
+    return l
+  }
+  function place(l, s, key, html) {
+    if (!s) { if (l.shown) { l.e.style.display = 'none'; l.shown = false } return }
+    if (!l.shown) { l.e.style.display = ''; l.shown = true }
+    l.e.style.transform = `translate(${Math.round(s.x)}px, ${Math.round(s.y)}px) translate(-50%, -100%)`
+    if (l.key !== key) { l.key = key; html(l.e) }
+  }
+  function setLines(e, a, b, strong) {
+    e.textContent = a
+    if (strong) { const s = el('b', '', strong); e.append(s) }
+    if (b) e.append(el('small', '', b))
+  }
+  function updateLabels(sim, world) {
+    for (const l of labels.values()) l.seen = false
+    const P = sim.player
+    const all = state.build || state.manage || !!state.tool   // while building or managing, every device shows its name and route
+    for (const M of sim.mountains) {
+      const l = label('m' + M.i, M.i === 9 ? 'mega' : '')
+      if (mountainEmpty(M) || !M.unlocked) { place(l, null); continue }
+      const key = `${M.remaining}|${text.locale}`
+      const s = world.toScreen(M.x, M.h * world.pileScale(M) + 1.2, M.z)
+      place(l, s, key, (e) => { setLines(e, mountainName(M.i), t('left', { n: M.remaining })) })
+    }
+    for (const d of sim.devs) {
+      const warn = WARN.has(d.reason) && d.reason !== 'queueFull' && d.reason !== 'noItems'
+      const x = d.kind === 'belt' ? (d.x + d.x2) / 2 : d.x; const z = d.kind === 'belt' ? (d.z + d.z2) / 2 : d.z
+      const dist = Math.hypot(P.x - x, P.z - z)
+      if (!(state.dev === d || warn || (d.proc || d.mach ? dist < 60 : dist < (all ? 40 : 7)))) continue
+      const l = label('d' + d.id)
+      const S = SPEC[d.kind]
+      const n = d.buf.length + (d.items ? d.items.length : 0)
+      const key = `${d.reason}|${n}|${d.to}|${d.m}|${d.filter.join('')}|${text.locale}`
+      const h = d.proc || d.mach ? (d.kind === 'dealer' ? 3.9 : d.kind === 'furnace' ? 4.9 : d.kind === 'decL' || d.mach ? 3.9 : 3.1) : d.kind === 'crane' ? 4.6 : d.kind === 'hopper' || d.kind === 'cannon' ? 3.1 : d.kind === 'belt' ? 1.5 : d.mobile ? 1.5 : 0.1
+      const s = world.toScreen(x, h, S.mover ? z + 2.0 : z)
+      place(l, s, key + (d.mach ? `|${d.recipe}|${d.obuf.length}` : ''), (e) => {
+        e.style.setProperty('--c', colorOf(d))
+        e.classList.toggle('warn', warn || (d.proc && d.buf.length >= d.cap))
+        if (d.proc) setLines(e, devName(d), t('queue', { n: d.buf.length, cap: d.cap }))
+        else if (d.mach) setLines(e, devName(d), warn ? t('st_' + d.reason) : routeText(sim, d), n ? String(n) : '')
+        else setLines(e, devName(d), warn ? t('st_' + d.reason) : routeText(sim, d), n ? String(n) : '')
+      })
+    }
+    for (const [id, l] of labels) if (!l.seen) { l.e.remove(); labels.delete(id) }
+  }
+  function hideLabels() { for (const l of labels.values()) { l.e.style.display = 'none'; l.shown = false } }
+
+  // ---------------- build panel
+  function renderBuild(sim) {
+    const list = $('#build-list')
+    const sig = text.locale + sim.stage + BUILDS.map((b) => `${buildVisible(sim, b) ? 1 : 0}${buildCount(sim, b.id)}`).join('')
+    if (sig !== state.bsig) {
+      state.bsig = sig
+      const scroll = list.scrollTop
+      list.textContent = ''
+      let teaser = false
+      for (const b of BUILDS) {
+        if (!buildVisible(sim, b)) {
+          if (!b.req || (b.stage && sim.stage < b.stage)) continue   // closed until the last mountains open: no teaser
+          if (!teaser) { teaser = true; list.append(el('div', 'bcard locked', t('build_locked', { name: buildName(b.req[0] === 'dec' ? 'decS' : b.req[0]) }))) }
+          continue
+        }
+        const n = buildCount(sim, b.id); const max = n >= b.max
+        const card = el('div', 'bcard'); card.dataset.id = b.id
+        const img = el('img', 'ico' + (b.id === 'autoCarrier' || b.id === 'omniVac' ? ' gold' : '')); img.src = `assets/icons/${ICON[b.id] || b.id}.jpg`; img.alt = ''
+        if (b.id in DEC_MAT) img.style.borderColor = MAT_COLORS[DEC_MAT[b.id]]
+        const h = el('h3', '', buildName(b.id))
+        if (b.max > 1 && b.max < 90) h.append(el('small', '', `${n}/${b.max}`))
+        const btn = el('button', '', max ? t('build_max') : t('build_btn'))
+        btn.disabled = max
+        btn.onclick = () => actions.build(b.id)
+        const desc = b.id in DEC_MAT ? t('build_dec_d', { mat: t('mat_' + MAT_IDS[DEC_MAT[b.id]]) }) : t('build_' + b.id + '_d')
+        card.append(img, h, btn, el('p', '', desc))
+        if (!max) {
+          const costs = costChips(b.id === 'belt' ? beltCost(10) : buildCost(sim, b)); costs.classList.add('wide')
+          if (b.id === 'belt') costs.append(el('em', '', t('build_belt_note')))
+          card.append(costs)
+        }
+        list.append(card)
+      }
+      list.scrollTop = scroll
+    }
+    for (const card of list.querySelectorAll('.bcard[data-id]')) {
+      const b = BUILDS.find((x) => x.id === card.dataset.id)
+      const max = buildCount(sim, b.id) >= b.max
+      const cost = b.id === 'belt' ? beltCost(SPEC.belt.min) : buildCost(sim, b)
+      const ok = !max && canAfford(sim, cost)
+      card.classList.toggle('can', ok)
+      const btn = card.querySelector('button'); if (!max) btn.disabled = !ok
+      for (const chip of card.querySelectorAll('.cost')) chip.classList.toggle('lack', sim.mats[+chip.dataset.m] < +chip.dataset.c)
+    }
+  }
+  function anyAffordable(sim) {
+    return BUILDS.some((b) => b.id !== 'belt' && b.id !== 'blast' && buildVisible(sim, b) && buildCount(sim, b.id) < b.max && canAfford(sim, buildCost(sim, b)))
+  }
+
+  // ---------------- shared controls
+  function select(options, value, onChange) {
+    const s = el('select')
+    for (const [v, name] of options) { const o = el('option', '', name); o.value = v; s.append(o) }
+    s.value = String(value)
+    s.onchange = () => { onChange(+s.value); s.blur() }
+    return s
+  }
+  function meter(name, cls) {
+    const m = el('div', 'meter'); const bar = el('div', 'bar ' + (cls || '')); const i = el('i'); bar.append(i); const b = el('b')
+    m.append(el('span', '', name), bar, b)
+    return { m, i, b }
+  }
+  const setSt = (s, d) => {
+    const reason = d.reason || 'idle'
+    const k = 'st_' + reason
+    if (s.dataset.k !== k + text.locale) { s.dataset.k = k + text.locale; s.textContent = t(k) }
+    s.className = 'st ' + (WARN.has(reason) ? 'warn' : reason === 'idle' ? 'idle' : '')
+  }
+  const setBar = (mt, v) => { mt.i.style.width = Math.round(v * 100) + '%'; mt.i.className = v < 0.35 ? 'low' : ''; const txt = Math.round(v * 100) + '%'; if (mt.b.textContent !== txt) mt.b.textContent = txt }
+  const setQueue = (q, d) => {
+    const full = d.buf.length >= d.cap
+    q.i.style.width = Math.round((d.buf.length / d.cap) * 100) + '%'; q.i.className = full ? 'hot' : ''
+    const txt = `${d.buf.length}/${d.cap}`; if (q.b.textContent !== txt) q.b.textContent = txt
+  }
+
+  // ---------------- manage panel
+  const dyn = []   // updaters for the live parts of the manage panel
+  function renderManage(sim) {
+    const list = $('#manage-list')
+    const sig = [text.locale, sim.devs.map((d) => `${d.id}${d.to}${d.m ?? ''}${d.filter.join('')}`).join(','), sim.mountains.map((M) => (M.unlocked ? 1 : 0)).join('')].join('|')
+    if (sig !== state.sig) {
+      state.sig = sig
+      const scroll = list.scrollTop
+      list.textContent = ''; dyn.length = 0
+      const row = (d) => {
+        const r = el('div', 'mrow'); r.style.setProperty('--c', colorOf(d))
+        const top = el('div', 'top'); const s = el('span', 'st')
+        const go = el('button', 'mini', t('dev_focus')); go.onclick = () => actions.select(d, true)
+        top.append(el('span', 'name', devName(d)), s, go); r.append(top)
+        const rt = routeText(sim, d)
+        if (rt) r.append(el('div', 'route', rt))
+        const u = meter(t('manage_util'))
+        if (d.cap && d.kind !== 'belt') { const q = meter(t('manage_queue'), 'q'); r.append(q.m); dyn.push(() => setQueue(q, d)) }
+        r.append(u.m)
+        dyn.push(() => { setSt(s, d); setBar(u, d.util) })
+        return r
+      }
+      const groups = [
+        ['manage_movers', (d) => SPEC[d.kind].mover || d.kind === 'belt' || d.kind === 'cannon'],
+        ['manage_collect', (d) => d.mobile || d.kind === 'crane'],
+        ['manage_factory', (d) => d.mach],
+        ['manage_procs', (d) => d.proc || d.kind === 'hopper'],
+      ]
+      for (const [title, test] of groups) {
+        list.append(el('div', 'sec', t(title)))
+        const devs = sim.devs.filter(test)
+        if (!devs.length) list.append(el('p', 'none', t('manage_none')))
+        for (const d of devs) list.append(row(d))
+      }
+      list.scrollTop = scroll
+    }
+    for (const f of dyn) f()
+    $('#manage-rate').textContent = t('hud_rate', { n: Math.round(sim.stats.rate) })
+  }
+
+  // ---------------- device card
+  const ddyn = []
+  function renderDevice(sim) {
+    const d = state.dev
+    if (!d) return
+    if (!sim.byId.has(d.id)) { showDevice(null); return }
+    const body = $('#dev-body')
+    const targets = HAS_TO.has(d.kind) ? sim.devs.filter((T) => isInlet(T) && !canTarget(sim, d, T)) : []
+    const sig = [text.locale, sim.stage, d.recipe, d.id, d.to, d.m, d.from, d.filter.join(''), d.acc.join(''), targets.map((T) => T.id).join(), sim.mountains.map((M) => (M.unlocked && !mountainEmpty(M) ? 1 : 0)).join(''), Math.round(d.x), Math.round(d.z)].join('|')
+    if (sig !== state.dsig) {
+      state.dsig = sig
+      body.textContent = ''; ddyn.length = 0
+      $('#dev-name').textContent = devName(d)
+      $('#panel-dev').style.setProperty('--c', colorOf(d))
+      const s = el('span', 'st'); const head = el('div', 'devhead'); head.append(s, el('span', 'hintline', t(d.kind === 'dealer' ? 'dev_dealer' : d.kind === 'depot' ? 'dev_hint_depot' : d.proc || (isInlet(d) && !HINT[d.kind]) ? 'dev_hint_proc' : 'dev_hint_' + HINT[d.kind])))
+      body.append(head)
+      ddyn.push(() => setSt(s, d))
+      const field = (name, ...nodes) => { const f = el('div', 'field'); f.append(el('span', 'fname', name)); const box = el('div', 'fbox'); box.append(...nodes); f.append(box); body.append(f); return f }
+      if (HAS_FILTER.has(d.kind)) {
+        const chips = [0, 1, 2, 3].filter((m) => m < 3 || sim.stage >= 3).map((m) => { const c = el('button', 'chip' + (d.filter[m] ? ' on' : ''), t('mat_' + MAT_IDS[m])); c.dataset.m = m; c.onclick = () => actions.setFilter(d, m, !d.filter[m]); return c })
+        field(t('dev_filter'), ...chips)
+      }
+      if (d.mach) {
+        const list = recipesOf(d.kind)
+        const names = list.map((R, i) => [i, d.kind === 'press' ? `${catName(i)} → ${catName(ITEM_TYPES[R.out].mat)}` : catName(ITEM_TYPES[R.out].mat)])
+        field(t('dev_recipe'), select(names, d.recipe, (v) => actions.setRecipe(d, v)))
+        body.append(el('div', 'recipe', `${needsText(list[d.recipe])}  →  ${catName(ITEM_TYPES[list[d.recipe].out].mat)}`))
+      }
+      if (HAS_TO.has(d.kind)) {
+        const opts = [[0, t('dev_unset')]]
+        if (d.kind === 'autoCarrier') opts.push([AUTO, t('manage_auto')])
+        targets.sort((a, b) => Math.hypot(a.ix - d.x, a.iz - d.z) - Math.hypot(b.ix - d.x, b.iz - d.z))
+        for (const T of targets) opts.push([T.id, `${devName(T)}  ${Math.round(Math.hypot(T.ix - d.x, T.iz - d.z))} m`])
+        const pick = el('button', 'mini pick', t('dev_pick')); pick.onclick = () => actions.pickTarget(d)
+        const f = field(t('dev_to'), select(opts, d.to, (v) => actions.setTo(d, v)), pick)
+        if (!d.to) f.classList.add('need')
+      }
+      if (d.kind === 'belt') {
+        const F = sim.byId.get(d.from); const T = sim.byId.get(d.to)
+        field(t('dev_from'), el('span', 'val', F ? devName(F) : t('name_intake')))
+        const f = field(t('dev_end'), el('span', 'val', T ? devName(T) : t('dev_endNone')))
+        if (!T) f.classList.add('need')
+      }
+      if (d.mobile) {
+        const mo = sim.mountains.filter((M) => M.unlocked && !mountainEmpty(M)).map((M) => [M.i, mountainName(M.i)])
+        if (!mo.some(([i]) => i === d.m) && sim.mountains[d.m]) mo.unshift([d.m, mountainName(d.m)])
+        field(t('dev_mountain'), select(mo, d.m, (v) => actions.setMountain(d, v)))
+      }
+      if (d.kind === 'crane') { const M = sim.mountains[d.m]; field(t('dev_reach'), el('span', 'val', M ? mountainName(M.i) : t('dev_reachNone'))) }
+      if (isInlet(d) && !d.proc && !d.mach) {
+        const any = d.acc.some(Boolean)
+        const nodes = any ? d.acc.map((v, c) => (v ? c : -1)).filter((c) => c >= 0).map((c) => { const k = el('span', 'chip on ro', catName(c)); k.style.setProperty('--c', CAT_COLORS[c]); return k }) : [el('span', 'val bad', t('dev_acceptsNone'))]
+        field(t('dev_accepts'), ...nodes)
+      }
+      if (d.cap && d.kind !== 'belt') { const q = meter(t('manage_queue'), 'q'); body.append(q.m); ddyn.push(() => setQueue(q, d)) }
+      const u = meter(t('manage_util')); body.append(u.m); ddyn.push(() => setBar(u, d.util))
+      if (!d.fixed) {
+        const rowB = el('div', 'devbtns')
+        if (!d.mobile) { const mv = el('button', 'mid', t('dev_move')); mv.onclick = () => actions.move(d); rowB.append(mv) }
+        const rm = el('button', 'mid danger', t('dev_remove')); rm.onclick = () => actions.remove(d)
+        rowB.append(rm)
+        body.append(rowB)
+        if (d.paid[0] + d.paid[1] + d.paid[2] > 0) { const back = el('div', 'refund'); back.append(costChips(d.paid), el('span', '', t('dev_refund'))); body.append(back) }
+      }
+    }
+    for (const f of ddyn) f()
+  }
+  function showDevice(d) {
+    state.dev = d; state.dsig = ''
+    $('#panel-dev').classList.toggle('hidden', !d)
+    if (d) { state.build = false; state.manage = false; $('#panel-build').classList.add('hidden'); $('#panel-manage').classList.add('hidden'); $('#btn-build').classList.remove('on'); $('#btn-manage').classList.remove('on'); state.panelT = 0 }
+  }
+
+  // ---------------- placing / wiring bar
+  /** bar = null or { key, values, why, cost } */
+  function setTool(bar, sim) {
+    const sig = bar ? [bar.key, JSON.stringify(bar.values || {}), bar.why || '', (bar.cost || []).join(), text.locale, bar.cost ? bar.cost.map((c, m) => sim.mats[m] < c).join() : ''].join('|') : ''
+    if (sig === state.tool) return
+    state.tool = sig
+    const box = $('#tool')
+    box.classList.toggle('hidden', !bar)
+    if (!bar) return
+    $('#tool-text').textContent = t(bar.key, bar.values)
+    const why = $('#tool-why'); why.textContent = bar.why ? t('why_' + bar.why) : ''; why.classList.toggle('hidden', !bar.why)
+    const c = $('#tool-cost'); c.textContent = ''
+    if (bar.cost) c.append(costChips(bar.cost, sim))
+  }
+
+  // ---------------- per-frame
+  function update(sim, world, dt, show, hudOn = true) {
+    if (!show) { hideLabels(); return }
+    updateLabels(sim, world)
+    if (!hudOn) return
+    state.hudT -= dt
+    if (state.hudT <= 0) {
+      state.hudT = 0.1
+      sim.mats.forEach((v, m) => {
+        if (state.lastMats[m] !== v) { state.lastMats[m] = v; matEls[m].querySelector('b').textContent = String(v) }
+        if (m >= 3) matEls[m].classList.toggle('hidden', !(sim.stage >= 3 || v > 0))
+      })
+      document.body.classList.toggle('has-goods', sim.stage >= 3 || sim.mats.slice(3).some((v) => v > 0))
+      const gk = goalKey(sim)
+      if (gk !== state.goal) { state.goal = gk; $('#goal-text').textContent = t(gk); const g = $('#goal'); g.classList.remove('pop'); void g.offsetWidth; g.classList.add('pop') }
+      const cap = bagCap(sim)
+      const bagKey = sim.bag.join('') + '|' + cap + text.locale
+      if (state.bagKey !== bagKey) {
+        state.bagKey = bagKey
+        $('#bag-text').textContent = t('hud_bag', { n: sim.bag.length, cap })
+        const dots = $('#bag-dots'); dots.textContent = ''
+        for (let i = 0; i < cap; i++) { const d = el('i', i < sim.bag.length ? '' : 'e'); if (i < sim.bag.length) d.style.setProperty('--c', MAT_COLORS[ITEM_TYPES[sim.bag[i]].mat]); dots.append(d) }
+        $('#bag').classList.toggle('full', sim.bag.length >= cap); dots.classList.toggle('many', cap > 12)
+      }
+      const open = sim.mountains.filter((M) => M.unlocked).length
+      $('#progress').textContent = t('hud_progress', { open, left: totalRemaining(sim) })
+      $('#clock').textContent = t('hud_time', { time: fmtTime(sim.t) })
+      const rate = Math.round(sim.stats.rate)
+      $('#rate').textContent = t('hud_rate_short', { n: rate }); $('#rate').classList.toggle('hot', rate >= 200)
+      $('#btn-build').classList.toggle('attn', !state.build && !state.dev && !state.tool && anyAffordable(sim))
+      $('#btn-manage').classList.toggle('attn', !state.manage && buildCount(sim, 'robovac') > 0 && !sim.stats.manage)
+      let prompt = ''; let values
+      if (actions.promptKey) { const p = actions.promptKey(); if (p) { prompt = p.key; values = p.values } }
+      const pk = prompt + JSON.stringify(values || '')
+      if (pk !== state.prompt) {
+        state.prompt = pk
+        const p = $('#prompt'); p.classList.toggle('hidden', !prompt)
+        if (prompt) p.textContent = t(prompt, values)
+        $('#actbtn').textContent = t(prompt === 'boom_prompt' ? 'action_push' : sim.vacuum ? 'action_suck' : 'action_pick')
+      }
+    }
+    state.panelT -= dt
+    if (state.panelT <= 0) {
+      state.panelT = 0.2
+      if (state.build) renderBuild(sim)
+      if (state.manage) renderManage(sim)
+      if (state.dev) renderDevice(sim)
+    }
+  }
+
+  function openPanel(which, on, sim) {
+    const next = on ?? !state[which]
+    state.build = which === 'build' ? next : false
+    state.manage = which === 'manage' ? next : false
+    if (next && state.dev) { state.dev = null; $('#panel-dev').classList.add('hidden'); if (actions.deselect) actions.deselect() }
+    $('#panel-build').classList.toggle('hidden', !state.build); $('#panel-manage').classList.toggle('hidden', !state.manage)
+    $('#btn-build').classList.toggle('on', state.build); $('#btn-manage').classList.toggle('on', state.manage)
+    state.panelT = 0; state.sig = ''; state.bsig = ''
+    if (state.manage && sim) sim.stats.manage = 1
+  }
+  function closePanels() { openPanel('build', false); showDevice(null) }
+
+  const show = (id, on) => $(id).classList.toggle('hidden', !on)
+  function setLoading(p) { $('#loadbar i').style.width = Math.round(p * 100) + '%'; $('#loadtext').textContent = t('loading', { pct: Math.round(p * 100) }) }
+  function titleReady(hasSave) {
+    show('#loadbar', false); show('#title-buttons', true)
+    $('#btn-continue').classList.toggle('hidden', !hasSave)
+    $('#btn-start').classList.toggle('second', hasSave)
+    $('#btn-start').textContent = hasSave ? t('newGame') : t('start')
+  }
+  function showIntro(i, n) {
+    state.intro = i == null ? null : { i, n }
+    show('#intro', i != null)
+    if (i == null) return
+    const art = $('#intro-art')
+    if (art.dataset.i !== String(i)) { art.dataset.i = i; art.style.backgroundImage = `url(assets/story${i + 1}.jpg)`; art.classList.remove('in'); void art.offsetWidth; art.classList.add('in') }
+    const p = $('#intro-text'); p.textContent = t('intro_' + (i + 1)); p.classList.remove('in'); void p.offsetWidth; p.classList.add('in')
+    $('#intro-page').textContent = `${i + 1} / ${n}`
+    $('#btn-intro-next').textContent = t(i === n - 1 ? 'intro_start' : 'intro_next')
+  }
+  function caption(key) {
+    state.caption = key || null
+    const c = $('#caption')
+    c.classList.toggle('hidden', !key)
+    if (key) { c.textContent = t(key); c.classList.remove('in'); void c.offsetWidth; c.classList.add('in') }
+  }
+  function showTreasure(how, dealer) {
+    $('#treasure-how').textContent = how === 'dealer' ? t('treasure_dealer', { name: t('name_dealer' + dealer) }) : t('treasure_self')
+    show('#treasure', true)
+  }
+  function creditLine(small, main) {
+    const c = $('#credit-line')
+    c.classList.remove('on')
+    setTimeout(() => {
+      c.textContent = ''
+      if (small) c.append(el('small', '', small))
+      c.append(document.createTextNode(main))
+      c.classList.add('on')
+    }, 700)
+  }
+  function showResult(stats, rank, meId) {
+    $('#res-time').textContent = fmtTime(stats.time); $('#res-items').textContent = String(stats.items); $('#res-machines').textContent = String(stats.machines)
+    const ol = $('#res-rank'); ol.textContent = ''
+    if (!rank || !rank.length) ol.append(el('li', '', t('result_noRank')))
+    else rank.forEach((r, i) => { const li = el('li', r.userId === meId ? 'me' : ''); li.append(el('span', '', `${i + 1}. ${r.name}`), el('span', '', fmtTime(r.best))); ol.append(li) })
+    show('#result', true)
+  }
+
+  return {
+    renderText, toast, gain, lack, update, openPanel, closePanels, show, setLoading, titleReady, showTreasure, creditLine, showResult,
+    showDevice, setTool, showIntro, caption, devName, mountainName, buildName,
+    get panelOpen() { return state.build || state.manage || !!state.dev },
+    get device() { return state.dev },
+    get state() { return state },
+  }
+}

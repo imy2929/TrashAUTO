@@ -1,0 +1,142 @@
+// Constants shared by the simulation, the renderer and the UI. No three.js here (also used by node tests).
+
+// Stock slots (sim.mats): 0 silver, 1 copper, 2 plastic, 3 liquid (junk materials), 4 gear, 5 circuit, 6 battery, 7 core (goods).
+export const NM = 4   // junk materials
+export const NS = 8   // stock slots
+export const NC = 12  // item categories: 0-3 junk by main material, 4-7 goods, 8-11 blocks (8 + material)
+export const MAT_IDS = ['silver', 'copper', 'plastic', 'liquid']
+export const MAT_COLORS = ['#c3ccd6', '#c8703a', '#35b8ac', '#a47cff']
+export const CAT_COLORS = [...MAT_COLORS, '#ffd166', '#7ddc8a', '#ffe14d', '#f4a6ff', ...MAT_COLORS]
+export const GOOD_ICONS = ['⚙', '▦', '▮', '◆']
+export const AUTO = -1   // destination of an auto carrier: it chooses the best place for every item
+
+// y = [silver, copper, plastic, liquid] one item gives. mat = its category (see NC).
+export const ITEM_TYPES = [
+  { id: 'can', mat: 0, y: [4, 0, 2, 0] },
+  { id: 'gear', mat: 0, y: [6, 2, 0, 0] },
+  { id: 'wire', mat: 1, y: [0, 4, 2, 0] },
+  { id: 'pipe', mat: 1, y: [2, 6, 0, 0] },
+  { id: 'bottle', mat: 2, y: [2, 0, 4, 0] },
+  { id: 'bucket', mat: 2, y: [0, 2, 6, 0] },
+  { id: 'drum', mat: 3, y: [2, 0, 0, 6] },      // liquid junk: only in the mountains that open last
+  { id: 'tank', mat: 3, y: [0, 0, 2, 6] },
+  { id: 'silverBlock', mat: 8, y: [4, 0, 0, 0] },  // made by presses
+  { id: 'copperBlock', mat: 9, y: [0, 4, 0, 0] },
+  { id: 'plasticBlock', mat: 10, y: [0, 0, 4, 0] },
+  { id: 'liquidCell', mat: 11, y: [0, 0, 0, 4] },
+  { id: 'gearPart', mat: 4, y: [0, 0, 0, 0] },    // made by assemblers
+  { id: 'circuit', mat: 5, y: [0, 0, 0, 0] },
+  { id: 'battery', mat: 6, y: [0, 0, 0, 0] },
+  { id: 'core', mat: 7, y: [0, 0, 0, 0] },
+]
+export const TREASURE = 99   // the ring: not an index into ITEM_TYPES
+export const JUNK_TYPES = 8
+
+// Factory recipes. in = [[category, count]], out = item type, time = seconds at normal speed.
+export const PRESS_RECIPES = [0, 1, 2, 3].map((m) => ({ in: [[m, 4]], out: 8 + m, time: 2 }))
+export const ASM_RECIPES = [
+  { id: 'gear', in: [[8, 2], [9, 1]], out: 12, time: 3 },
+  { id: 'circuit', in: [[9, 2], [10, 1]], out: 13, time: 3.5 },
+  { id: 'battery', in: [[8, 1], [11, 2]], out: 14, time: 4 },
+  { id: 'core', in: [[4, 1], [5, 1], [6, 1]], out: 15, time: 6 },
+]
+export const recipesOf = (kind) => (kind === 'press' ? PRESS_RECIPES : ASM_RECIPES)
+
+/** The colour that stands for a device (links, rings, labels). */
+export function devColor(d) {
+  if (d.kind === 'press') return MAT_COLORS[d.recipe] || '#ffd166'
+  if (d.kind === 'assembler') return '#ffd166'
+  if (d.kind === 'depot') return '#7ddc8a'
+  const a = d.proc ? [0, 1, 2, 3].map((m) => d.mat < 0 || d.mat === m) : d.filter
+  const n = a.filter(Boolean).length
+  return n === 1 ? MAT_COLORS[a.findIndex(Boolean)] : '#ffd166'
+}
+
+// Ten mountains, north of the market (the camera looks north, so they rise behind everything).
+// The junk lies on the surface of a mound; r follows from n so every pile has the same density.
+const DENSITY = 1.6   // items per square metre of slope
+export const MOUNTAINS = [
+  { x: 0, z: -31, n: 260, grp: 0 },       // opens at the start
+  { x: -21, z: -35, n: 320, grp: 1 },     // grp 1: the three that appear once the first one is cleared
+  { x: 22, z: -36, n: 400, grp: 1 },
+  { x: -42, z: -52, n: 480, grp: 1 },
+  { x: 43, z: -54, n: 560, grp: 2 },
+  { x: -17, z: -62, n: 660, grp: 2 },
+  { x: 15, z: -64, n: 760, grp: 2 },
+  { x: -40, z: -84, n: 880, grp: 2 },
+  { x: 40, z: -86, n: 1000, grp: 2 },
+  { x: 0, z: -118, n: 3200, k: 0.74, grp: 2 },
+].map((m) => { const r = Math.sqrt(m.n / (DENSITY * 4)); return { ...m, r, h: r * (m.k || 0.8) } })
+/** Height of the unit mound at radius u (0 centre .. 1 rim). */
+export const profile = (u) => (u >= 1 ? 0 : 1 - Math.pow(u, 1.8))
+/** Outline wobble so the piles are not perfect circles. */
+export const wobble = (a, p1, p2) => 1 + 0.07 * Math.sin(3 * a + p1) + 0.05 * Math.sin(5 * a + p2)
+
+export const STALL_X = [-10, 0, 10]
+// Dealers: stall body (x, z), hand-over point (ix, iz), where the dealer stands (hx, hz).
+// The hand-over point is beside the stall, so it can be reached from the mountains (north) and from the factory floor (south).
+export const DEALERS = STALL_X.map((x, m) => ({ mat: m, x: x - 0.5, z: -14.6, ix: x + 3.5, iz: -13.6, hx: x + 2.1, hz: -12.7 }))
+export const FLOOR = { x0: -30, x1: 30, z0: -6.5, z1: 16 }   // factory floor: decomposers, furnaces and the whole production line go here
+export const WORKBENCH = { x: 27.5, z: -11.5 }
+export const BUTTON_POS = { x: 19.5, z: -12.5 }
+export const SPAWN = { x: 4.5, z: -19.5 }
+export const BOUNDS = { x0: -62, x1: 62, z0: -146, z1: 20 }
+
+export const PLAYER = { speed: 7.5, boots: 1.45, handCap: 6, vacCap: 24, handInterval: 0.22, handHold: 0.5, vacRate: 7 }
+
+// What every kind of device can do. zone = how close things are handed over, r = footprint, solid = the player cannot walk through.
+export const SPEC = {
+  dealer: { proc: 1, rate: 1.6, cap: 12, zone: 2.7, solid: 2.1, r: 2.4 },
+  decS: { proc: 1, mat: 0, rate: 0.4, cap: 30, zone: 2.3, solid: 1.4, r: 1.9, floor: 1, front: 2.7 },
+  decC: { proc: 1, mat: 1, rate: 0.4, cap: 30, zone: 2.3, solid: 1.4, r: 1.9, floor: 1, front: 2.7 },
+  decP: { proc: 1, mat: 2, rate: 0.4, cap: 30, zone: 2.3, solid: 1.4, r: 1.9, floor: 1, front: 2.7 },
+  decL: { proc: 1, mat: 3, rate: 0.5, cap: 30, zone: 2.4, solid: 1.5, r: 2.1, floor: 1, front: 2.9 },
+  depot: { proc: 1, goods: 1, mat: -2, rate: 0.2, cap: 40, zone: 2.4, solid: 1.5, r: 2.1, floor: 1, front: 2.8 },
+  press: { mach: 1, cap: 36, zone: 2.3, solid: 1.5, r: 2.1, floor: 1, front: 2.8, reach: 18 },
+  assembler: { mach: 1, cap: 40, zone: 2.4, solid: 1.6, r: 2.3, floor: 1, front: 3.0, reach: 18 },
+  furnace: { proc: 1, mat: -1, rate: 0.08, cap: 120, zone: 2.8, solid: 2.2, r: 2.7, floor: 1, front: 3.6 },
+  carrier: { mover: 1, vcap: 8, speed: 5, cap: 30, zone: 1.9, r: 1.9 },
+  autoCarrier: { mover: 1, vcap: 30, speed: 8.5, cap: 60, zone: 2.1, r: 2.1 },
+  drone: { mover: 1, fly: 1, vcap: 6, speed: 15, cap: 24, zone: 1.7, r: 1.6 },
+  belt: { speed: 3.5, gap: 0.75, min: 3, max: 45, cap: 4, zone: 1.5, r: 0 },
+  hopper: { cap: 60, zone: 2.0, r: 1.5, solid: 1.1 },
+  cannon: { cap: 24, rate: 0.4, min: 8, max: 110, zone: 2.0, r: 1.7, solid: 1.2 },
+  crane: { scoop: 8, reach: 11, r: 1.9, solid: 1.4 },
+  robovac: { mobile: 1, vcap: 8, speed: 4.2, rate: 2.5, r: 0.8 },
+  omniVac: { mobile: 1, vcap: 24, speed: 6.5, rate: 8, r: 1.1 },
+}
+export const BLAST = { fuse: 3, n: 160, near: 3.5 }
+export const BELT_COST = { base: 4, perM: 0.8 }
+export const CLEAR_BONUS = 0.08   // of the mountain's item count, in the three first materials
+export const UNLOCK_AT = 0.05    // a mountain counts as cleared for opening the next ones when at most this share is left
+
+// Build menu, in the order the player meets them. cost = 8 stock slots (see NS), grow = price factor per copy.
+// place: 'spot' (one position), 'line' (two positions), 'mount' (next to a mountain), 'none' (no position).
+// stage 3 = visible once every mountain is open.
+const C = (s, c, p, l = 0, g = 0, ci = 0, b = 0, k = 0) => [s, c, p, l, g, ci, b, k]
+export const BUILDS = [
+  { id: 'carrier', max: 6, cost: C(6, 8, 6), grow: 1.4, place: 'spot' },
+  { id: 'vacuum', max: 1, cost: C(14, 10, 16), place: 'none', req: ['carrier', 1] },
+  { id: 'decS', max: 3, cost: C(10, 22, 18), grow: 2.2, place: 'spot', req: ['vacuum', 1] },
+  { id: 'decC', max: 3, cost: C(22, 10, 18), grow: 2.2, place: 'spot', req: ['vacuum', 1] },
+  { id: 'decP', max: 3, cost: C(18, 22, 10), grow: 2.2, place: 'spot', req: ['vacuum', 1] },
+  { id: 'robovac', max: 8, cost: C(24, 30, 24), grow: 1.3, place: 'none', req: ['dec', 1] },
+  { id: 'belt', max: 24, cost: C(4, 4, 4), place: 'line', req: ['robovac', 1] },
+  { id: 'hopper', max: 6, cost: C(30, 30, 40), grow: 1.2, place: 'spot', req: ['robovac', 1] },
+  { id: 'boots', max: 1, cost: C(40, 50, 60), place: 'none', req: ['robovac', 1] },
+  { id: 'crane', max: 8, cost: C(70, 70, 60), grow: 1.35, place: 'spot', req: ['robovac', 2] },
+  { id: 'cannon', max: 6, cost: C(100, 100, 90), grow: 1.3, place: 'spot', req: ['crane', 1] },
+  { id: 'blast', max: 99, cost: C(80, 80, 80), grow: 1.35, place: 'mount', req: ['crane', 1] },
+  { id: 'autoCarrier', max: 4, cost: C(130, 130, 130), grow: 1.4, place: 'spot', req: ['crane', 1] },
+  { id: 'drone', max: 8, cost: C(110, 90, 150), grow: 1.3, place: 'spot', req: ['cannon', 1] },
+  // the production line: opens with the last mountains
+  { id: 'decL', max: 3, cost: C(40, 50, 50), grow: 2, place: 'spot', stage: 3 },
+  { id: 'press', max: 8, cost: C(50, 60, 50), grow: 1.25, place: 'spot', stage: 3 },
+  { id: 'assembler', max: 8, cost: C(70, 90, 70, 12), grow: 1.3, place: 'spot', stage: 3, req: ['press', 1] },
+  { id: 'depot', max: 3, cost: C(40, 40, 40), grow: 1.6, place: 'spot', stage: 3, req: ['assembler', 1] },
+  { id: 'omniVac', max: 6, cost: C(220, 220, 280, 0, 4, 0, 3, 0), grow: 1.35, place: 'none', req: ['autoCarrier', 1] },
+  { id: 'furnace', max: 2, cost: C(500, 500, 500, 40, 0, 4, 0, 2), grow: 2.5, place: 'spot', req: ['omniVac', 1] },
+  { id: 'turbo', max: 5, cost: C(250, 250, 250, 30, 0, 3, 3, 0), grow: 2, place: 'none', req: ['furnace', 1] },
+]
+
+export const TURBO_STEP = 0.3   // every turbo level makes robots and machines this much faster
