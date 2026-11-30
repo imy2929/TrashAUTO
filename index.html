@@ -32,10 +32,12 @@
   <div id="topright">
     <div class="btnrow">
       <button id="btn-build" class="hbtn primary"><svg viewBox="0 0 24 24"><path d="M14.5 3.5a5 5 0 0 0-4.7 6.7L3.4 16.6a2 2 0 1 0 2.9 2.9l6.4-6.4a5 5 0 0 0 6.5-6.2l-3 3-2.6-.7-.7-2.6 3-3a5 5 0 0 0-1.4-.1z"/></svg><span data-t="hud_build"></span><kbd>B</kbd></button>
+      <button id="btn-psi" class="hbtn psi hidden"><svg viewBox="0 0 24 24"><path d="M12 2l2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4z"/></svg><span data-t="hud_psi"></span><kbd>N</kbd></button>
       <button id="btn-manage" class="hbtn"><svg viewBox="0 0 24 24"><path d="M4 6h9v2H4zm13 0h3v2h-3zM4 11h3v2H4zm7 0h9v2h-9zM4 16h11v2H4zm15 0h1v2h-1z"/><circle cx="15" cy="7" r="2.4"/><circle cx="9" cy="12" r="2.4"/><circle cx="17" cy="17" r="2.4"/></svg><span data-t="hud_manage"></span><kbd>V</kbd></button>
       <button id="btn-pause" class="hbtn icon" data-title="hud_pause"><svg viewBox="0 0 24 24"><rect x="6" y="5" width="4.5" height="14" rx="1"/><rect x="13.5" y="5" width="4.5" height="14" rx="1"/></svg></button>
       <button id="btn-mute" class="hbtn icon" data-title="hud_mute"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="wave" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="cross" d="M16 9l5 6m0-6l-5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
     </div>
+    <div id="loop-badge" class="hidden"></div>
     <div id="progress"></div>
     <div class="inforow"><div id="rate"></div><div id="clock"></div></div>
   </div>
@@ -43,6 +45,13 @@
   <div id="bottom">
     <div id="toasts"></div>
     <div id="prompt" class="hidden"></div>
+    <div id="psi-hud" class="hidden">
+      <div class="psi-gauge"><span id="psi-label"></span><div class="psi-track"><i id="psi-fill"></i></div><b id="psi-val"></b></div>
+      <div class="psi-res">
+        <span class="psi-chip omoi"><i class="pdot">✦</i><span data-t="psi_omoi"></span><b id="psi-omoi">0</b></span>
+        <span class="psi-chip ai"><i class="pdot">♥</i><span data-t="psi_ai"></span><b id="psi-ai">0</b></span>
+      </div>
+    </div>
     <div id="bag"><span id="bag-text"></span><span id="bag-dots"></span></div>
   </div>
   <div id="stick" class="touch"><div id="knob"></div></div>
@@ -51,9 +60,19 @@
 </div>
 
 <aside id="panel-build" class="panel hidden">
-  <header><h2 data-t="build_title"></h2><button class="close" data-close="build"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></button></header>
-  <p class="hint" data-t="build_hint"></p>
-  <div id="build-list" class="scroll"></div>
+  <header><h2 id="build-panel-title" data-t="build_title"></h2><button class="close" data-close="build"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></button></header>
+  <div id="build-tabs" class="tabs hidden">
+    <button data-tab="build" class="tab on"><span data-t="tab_build"></span><kbd>B</kbd></button>
+    <button data-tab="psi" class="tab psi"><span data-t="tab_psi"></span><kbd>N</kbd></button>
+  </div>
+  <div id="build-pane" class="tabpane">
+    <p class="hint" data-t="build_hint"></p>
+    <div id="build-list" class="scroll"></div>
+  </div>
+  <div id="psi-pane" class="tabpane hidden">
+    <div id="psi-summary"></div>
+    <div id="psi-list" class="scroll"></div>
+  </div>
 </aside>
 <aside id="panel-manage" class="panel wide hidden">
   <header><h2 data-t="manage_title"></h2><button class="close" data-close="manage"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></button></header>
@@ -76,6 +95,8 @@
     <div id="loadbar"><i></i><span id="loadtext"></span></div>
     <div id="title-buttons" class="hidden">
       <button id="btn-continue" class="big hidden"></button>
+      <button id="btn-loop2" class="big ngplus hidden" data-t="startLoop2"></button>
+      <button id="btn-loop3" class="big ngplus3 hidden" data-t="startLoop3"></button>
       <button id="btn-start" class="big"></button>
     </div>
     <p id="controls"></p>
@@ -112,10 +133,27 @@
     <div class="rays"></div>
     <img src="assets/treasure.png" alt="">
     <h2 data-t="treasure_title"></h2>
-    <h3 data-t="treasure_name"></h3>
+    <h3 id="treasure-name" data-t="treasure_name"></h3>
     <p id="treasure-how"></p>
     <p data-t="treasure_next"></p>
     <button id="btn-treasure-ok" class="big" data-t="treasure_ok"></button>
+  </div>
+</div>
+
+<div id="awake" class="overlay dim hidden">
+  <div class="card awake">
+    <div id="awake-stage" class="awake-stage">
+      <div class="rays psi"></div>
+      <div id="awake-orb" class="awake-orb">🔮</div>
+      <div id="awake-tag" class="awake-tag"></div>
+    </div>
+    <h2 id="awake-title"></h2>
+    <p id="awake-text"></p>
+    <div class="awake-row">
+      <span id="awake-page">1 / 3</span>
+      <button id="btn-awake-skip" class="mid" data-t="intro_skip"></button>
+      <button id="btn-awake-ok" class="big ngplus"></button>
+    </div>
   </div>
 </div>
 
@@ -143,7 +181,10 @@
     </div>
     <h3 data-t="result_best"></h3>
     <ol id="res-rank"></ol>
-    <button id="btn-again" class="big" data-t="result_again"></button>
+    <div class="row">
+      <button id="btn-next-loop" class="big ngplus"></button>
+      <button id="btn-again" class="mid" data-t="result_again"></button>
+    </div>
   </div>
 </div>
 

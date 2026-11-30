@@ -3,7 +3,8 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { TREASURE, DEALERS, FLOOR, WORKBENCH, BUTTON_POS, BOUNDS, MAT_COLORS, SPEC, AUTO, NM, JUNK_TYPES, devColor, profile, wobble, isCrane, isCannon, isHopper } from './data.js'
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js'
+import { TREASURE, DEALERS, MYSTIC_POS, FLOOR, WORKBENCH, BUTTON_POS, BOUNDS, MAT_COLORS, SPEC, AUTO, NM, JUNK_TYPES, PSI, devColor, profile, wobble, isCrane, isCannon, isHopper, isBelt, isBeltId } from './data.js'
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z)
 const easeOutBack = (t) => 1 + 2.7 * Math.pow(t - 1, 3) + 1.7 * Math.pow(t - 1, 2)
@@ -275,6 +276,16 @@ function beltTexture() {
   t.wrapS = t.wrapT = THREE.RepeatWrapping
   return t
 }
+function belt2Texture() {
+  const t = canvasTex(128, 128, (g, w) => {
+    g.fillStyle = '#182b36'; g.fillRect(0, 0, w, w)
+    g.strokeStyle = '#ffd166'; g.lineWidth = 10; g.lineJoin = 'miter'
+    for (const x of [4, 46, 88]) { g.beginPath(); g.moveTo(x, 22); g.lineTo(x + 26, 64); g.lineTo(x, 106); g.stroke() }
+    g.fillStyle = '#35b8ac'; g.fillRect(0, 0, w, 10); g.fillRect(0, w - 10, w, 10)
+  })
+  t.wrapS = t.wrapT = THREE.RepeatWrapping
+  return t
+}
 function arrowTexture() {
   const t = canvasTex(64, 32, (g, w, h) => {
     g.clearRect(0, 0, w, h)
@@ -493,12 +504,15 @@ export async function createWorld(canvas, onProgress) {
   const flashes = [0, 1, 2].map(() => { const l = new THREE.PointLight('#ffb060', 0, 80, 1.6); scene.add(l); return { l, t: 0 } })
 
   // ---- shared pieces for devices
-  const zoneTex = ringTexture(); const padTex = padTexture(); const dronePadTex = dronePadTexture(); const beltTex = beltTexture(); const arrowTex = arrowTexture()
+  const zoneTex = ringTexture(); const padTex = padTexture(); const dronePadTex = dronePadTexture(); const beltTex = beltTexture(); const belt2Tex = belt2Texture(); const arrowTex = arrowTexture()
   const flat = (w, d, mat) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat); m.rotation.x = -Math.PI / 2; return m }
   const zoneRing = (r, color) => flat(r * 2, r * 2, new THREE.MeshBasicMaterial({ map: zoneTex, transparent: true, depthWrite: false, color, opacity: 0.8 }))
+  const auraRing = (r) => flat(r * 2, r * 2, new THREE.MeshBasicMaterial({ map: zoneTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, color: '#c77dff', opacity: 0.9 }))
   const steel = new THREE.MeshStandardMaterial({ color: '#3a4650', roughness: 0.55, metalness: 0.6 })
   const cream = new THREE.MeshStandardMaterial({ color: '#f1e6cb', roughness: 0.6, metalness: 0.1 })
   const amber = new THREE.MeshStandardMaterial({ color: '#f2a541', roughness: 0.55, metalness: 0.15 })
+  const goldTrim = new THREE.MeshStandardMaterial({ color: '#ffd166', roughness: 0.35, metalness: 0.65, emissive: '#5a3a00', emissiveIntensity: 0.25 })
+  const tealTrim = new THREE.MeshStandardMaterial({ color: '#35b8ac', roughness: 0.4, metalness: 0.45, emissive: '#0c403c', emissiveIntensity: 0.25 })
   const unitBox = new THREE.BoxGeometry(1, 1, 1); const roller = new THREE.CylinderGeometry(0.2, 0.2, 0.96, 10).rotateX(Math.PI / 2)
   const funnelGeo = new THREE.CylinderGeometry(0.85, 0.5, 0.55, 4, 1, true).rotateY(Math.PI / 4)
   const funnelMat = new THREE.MeshStandardMaterial({ color: '#f2a541', roughness: 0.55, metalness: 0.15, side: THREE.DoubleSide })
@@ -538,6 +552,40 @@ export async function createWorld(canvas, onProgress) {
   const button = models.button.pivot; button.position.set(BUTTON_POS.x, 0, BUTTON_POS.z); button.visible = false; scene.add(button)
   const buttonRing = zoneRing(2.4, '#e5484d')
   buttonRing.position.set(BUTTON_POS.x, 0.03, BUTTON_POS.z); buttonRing.visible = false; scene.add(buttonRing)
+
+  // mysterious old man & his shop (Loop 2+ only)
+  const mysticGroup = new THREE.Group()
+  const mysticStall = models.stall.pivot.clone(true)
+  recolorStall(mysticStall, '#8a3dff')
+  mysticStall.position.set(MYSTIC_POS.x, 0, MYSTIC_POS.z)
+  mysticGroup.add(mysticStall)
+  const mysticRing = auraRing(2.8)
+  mysticRing.position.set(MYSTIC_POS.hx, 0.04, MYSTIC_POS.hz)
+  mysticGroup.add(mysticRing)
+  const mysticNpc = SkeletonUtils.clone(models.dealer0.pivot)
+  mysticNpc.traverse((n) => {
+    if (n.isMesh) {
+      n.material = n.material.clone()
+      n.material.color.lerp(new THREE.Color('#8e54e9'), 0.55)
+      n.material.emissive = new THREE.Color('#3b0a75')
+      n.material.emissiveIntensity = 0.45
+    }
+  })
+  const mysticOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), new THREE.MeshBasicMaterial({ color: '#e0aaff' }))
+  mysticOrb.position.set(0, 2.35, 0)
+  mysticNpc.add(mysticOrb)
+  mysticNpc.position.set(MYSTIC_POS.hx, 0, MYSTIC_POS.hz)
+  mysticGroup.add(mysticNpc)
+  mysticGroup.visible = false
+  scene.add(mysticGroup)
+  const mysticMixer = new THREE.AnimationMixer(mysticNpc)
+  {
+    const idleClip = models.dealer0.animations.find((c) => c.name.toLowerCase().includes('idle'))
+    if (idleClip) mysticMixer.clipAction(idleClip).play()
+  }
+  const psiPlayerRing = auraRing(1.9)
+  psiPlayerRing.visible = false
+  scene.add(psiPlayerRing)
 
   // ---- characters
   function setupCharacter(key) {
@@ -586,20 +634,21 @@ export async function createWorld(canvas, onProgress) {
   const views = new Map()   // device id -> view
   const matColor = devColor
   function makeBelt(d) {
+    const fast = d.kind === 'belt2'
     const g = new THREE.Group()
     const L = d.len
     g.position.set(d.x, 0, d.z); g.rotation.y = Math.atan2(-(d.z2 - d.z), d.x2 - d.x)   // local +X runs along the belt
     const box = (w, h, dp, x, y, z, mat) => { const m = new THREE.Mesh(unitBox, mat); m.scale.set(w, h, dp); m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; g.add(m); return m }
     box(L, 0.24, 0.92, L / 2, 0.42, 0, steel)
-    box(L, 0.16, 0.09, L / 2, 0.6, 0.47, cream); box(L, 0.16, 0.09, L / 2, 0.6, -0.47, cream)
-    box(L, 0.05, 0.1, L / 2, 0.55, 0.475, amber); box(L, 0.05, 0.1, L / 2, 0.55, -0.475, amber)
+    box(L, 0.16, 0.09, L / 2, 0.6, 0.47, fast ? tealTrim : cream); box(L, 0.16, 0.09, L / 2, 0.6, -0.47, fast ? tealTrim : cream)
+    box(L, 0.06, 0.11, L / 2, 0.55, 0.475, fast ? goldTrim : amber); box(L, 0.06, 0.11, L / 2, 0.55, -0.475, fast ? goldTrim : amber)
     const legs = Math.max(2, Math.round(L / 3.2) + 1)
     for (let i = 0; i < legs; i++) { const x = 0.3 + ((L - 0.6) * i) / (legs - 1); box(0.16, 0.34, 0.16, x, 0.17, 0.36, steel); box(0.16, 0.34, 0.16, x, 0.17, -0.36, steel) }
-    for (const x of [0, L]) { const r = new THREE.Mesh(roller, amber); r.position.set(x, 0.42, 0); r.castShadow = true; g.add(r) }
-    const tex = beltTex.clone(); tex.needsUpdate = true; tex.repeat.set(L / 1.1, 1)
-    const top = new THREE.Mesh(new THREE.PlaneGeometry(L, 0.84), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85 }))
+    for (const x of [0, L]) { const r = new THREE.Mesh(roller, fast ? goldTrim : amber); r.position.set(x, 0.42, 0); r.castShadow = true; g.add(r) }
+    const tex = (fast ? belt2Tex : beltTex).clone(); tex.needsUpdate = true; tex.repeat.set(L / 1.1, 1)
+    const top = new THREE.Mesh(new THREE.PlaneGeometry(L, 0.84), new THREE.MeshStandardMaterial({ map: tex, roughness: fast ? 0.45 : 0.85, emissive: fast ? '#1e3a38' : '#000000', emissiveIntensity: fast ? 0.35 : 0 }))
     top.rotation.x = -Math.PI / 2; top.position.set(L / 2, 0.545, 0); top.receiveShadow = true; g.add(top)
-    const funnel = new THREE.Mesh(funnelGeo, funnelMat); funnel.position.set(0.2, 0.95, 0); funnel.castShadow = true; g.add(funnel)
+    const funnel = new THREE.Mesh(funnelGeo, fast ? goldTrim : funnelMat); funnel.position.set(0.2, 0.95, 0); funnel.castShadow = true; g.add(funnel)
     return { g, tex, funnel }
   }
   function makeView(d) {
@@ -663,6 +712,7 @@ export async function createWorld(canvas, onProgress) {
   const ghosts = {}
   let ghostNow = null
   const ghostRing = zoneRing(1, '#ffffff'); ghostRing.visible = false; scene.add(ghostRing)
+  const ghostRingCurse = zoneRing(1, '#c77dff'); ghostRingCurse.material.opacity = 0.72; ghostRingCurse.visible = false; scene.add(ghostRingCurse)
   const ghostLine = flat(1, 0.9, new THREE.MeshBasicMaterial({ color: '#6dffb0', transparent: true, opacity: 0.55, depthWrite: false })); ghostLine.visible = false; scene.add(ghostLine)
   const ghostDots = [0, 1].map(() => { const m = flat(1.5, 1.5, new THREE.MeshBasicMaterial({ map: glowTexture(), transparent: true, depthWrite: false, color: '#6dffb0' })); m.visible = false; scene.add(m); return m })
   function ghostFor(id) {
@@ -676,10 +726,10 @@ export async function createWorld(canvas, onProgress) {
     g.visible = false; scene.add(g); ghosts[id] = g
     return g
   }
-  /** g = null or { id, x, z, x2, z2, ok, reach } */
+  /** g = null or { id, x, z, x2, z2, ok, reach, curseReach } */
   function setGhost(g) {
     if (ghostNow) ghostNow.visible = false
-    ghostNow = null; ghostRing.visible = false; ghostLine.visible = false; ghostDots[0].visible = ghostDots[1].visible = false
+    ghostNow = null; ghostRing.visible = false; ghostRingCurse.visible = false; ghostLine.visible = false; ghostDots[0].visible = ghostDots[1].visible = false
     if (!g) return
     const col = g.ok ? '#6dffb0' : '#ff6b6b'
     ghostMat.color.set(col); ghostLine.material.color.set(col)
@@ -696,6 +746,7 @@ export async function createWorld(canvas, onProgress) {
     ghostNow = ghostFor(g.id)
     ghostNow.visible = true; ghostNow.position.set(g.x, 0, g.z)
     if (g.reach) { ghostRing.visible = true; ghostRing.position.set(g.x, 0.05, g.z); ghostRing.scale.setScalar(g.reach); ghostRing.material.color.set(col) }
+    if (g.curseReach) { ghostRingCurse.visible = true; ghostRingCurse.position.set(g.x, 0.045, g.z); ghostRingCurse.scale.setScalar(g.curseReach) }
   }
   const linkPool = []
   function linkMesh(i) {
@@ -718,6 +769,7 @@ export async function createWorld(canvas, onProgress) {
   const markPool = []
   function mark(i) { while (markPool.length <= i) { const m = flat(3.4, 3.4, new THREE.MeshBasicMaterial({ map: glowTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, color: '#6dffb0' })); m.renderOrder = 7; m.visible = false; scene.add(m); markPool.push(m) } return markPool[i] }
   const reachRing = zoneRing(1, '#ffd166'); reachRing.visible = false; scene.add(reachRing)
+  const reachRingCurse = zoneRing(1, '#c77dff'); reachRingCurse.material.opacity = 0.65; reachRingCurse.visible = false; scene.add(reachRingCurse)
 
   // ---- state
   const flyers = []   // { type, fx,fy,fz, target(fn), t, dur, h, rot }
@@ -734,7 +786,7 @@ export async function createWorld(canvas, onProgress) {
     pileLaid[M.i] = s
     const row = pileMesh[M.i]; const map = pileIndex[M.i]
     const R = M.r * s; const H = M.h * s
-    for (let j = 0; j < M.n; j++) {
+    for (let j = 0; j < M.vn; j++) {
       if (!M.alive[j]) continue
       tmpE.set(M.rot[j * 3], M.rot[j * 3 + 1], M.rot[j * 3 + 2]); tmpQ.setFromEuler(tmpE)
       tmpS.setScalar(M.scale[j]); tmpP.set(M.x + M.upos[j * 3] * R, M.upos[j * 3 + 1] * H + M.lift[j], M.z + M.upos[j * 3 + 2] * R)
@@ -752,7 +804,7 @@ export async function createWorld(canvas, onProgress) {
     pileMesh.length = 0; pileIndex.length = 0; pileCore.length = 0; pileLaid.length = 0
     for (const M of sim.mountains) {
       const counts = new Array(JUNK_TYPES).fill(0)
-      for (let j = 0; j < M.n; j++) counts[M.types[j]]++
+      for (let j = 0; j < M.vn; j++) counts[M.types[j]]++
       const row = counts.map((n, t) => {
         const m = new THREE.InstancedMesh(geos[t], itemMats[t], n)
         m.castShadow = true; m.receiveShadow = true
@@ -762,8 +814,8 @@ export async function createWorld(canvas, onProgress) {
         return m
       })
       const cur = new Array(JUNK_TYPES).fill(0)
-      const map = new Int32Array(M.n)
-      for (let j = 0; j < M.n; j++) {
+      const map = new Int32Array(M.vn)
+      for (let j = 0; j < M.vn; j++) {
         const t = M.types[j]; const idx = cur[t]++
         map[j] = idx
         row[t].setMatrixAt(idx, ZERO)
@@ -782,6 +834,8 @@ export async function createWorld(canvas, onProgress) {
     flyers.length = 0; debris.length = 0; fires.length = 0
     cam.first = true; cam.free = false; cam.shake = 0; cam.focus = null
     button.visible = buttonRing.visible = sim.phase === 'found'
+    mysticGroup.visible = sim.loop >= 2
+    psiPlayerRing.visible = false
     player.pivot.visible = true
     todTarget = tod = progressOf(sim)
     for (const d of sim.devs) { const v = makeView(d); v.pop = 1; views.set(d.id, v) }
@@ -857,9 +911,11 @@ export async function createWorld(canvas, onProgress) {
   /** Blows up what is left of a mountain: its items fly off as debris. */
   function explodeMountain(M) {
     const budget = Math.max(20, Math.min(110, 400 - debris.length))
-    const step = Math.max(1, Math.ceil(M.remaining / budget))
+    let aliveN = 0
+    for (let j = 0; j < M.vn; j++) if (M.alive[j]) aliveN++
+    const step = Math.max(1, Math.ceil(aliveN / budget))
     let k = 0
-    for (let j = 0; j < M.n; j++) { if (M.alive[j] && k++ % step === 0) throwDebris(M, j, from) }
+    for (let j = 0; j < M.vn; j++) { if (M.alive[j] && k++ % step === 0) throwDebris(M, j, from) }
     for (const m of pileMesh[M.i]) m.visible = false
     pileCore[M.i].visible = false
     explosion(M.x, M.z, Math.min(12, M.curR || M.r * 0.5))
@@ -873,11 +929,52 @@ export async function createWorld(canvas, onProgress) {
       case 'pick': {
         const M = sim.mountains[e.m]
         itemWorld(M, e.idx, from)
-        removeInstance(M, e.idx)
+        if (e.gone !== false) removeInstance(M, e.idx)
         if (e.item === TREASURE) { sparkle(from.x, from.y + 0.5, from.z, '#ffd166', 30, 5); break }
         if (e.crane) { const v = views.get(e.by.id); if (v) fly(e.item, from, () => clawPoint(e.by, v, tmpP), 0.4, 1.2); if (Math.random() < 0.4) puff(from.x, from.y, from.z, '#cfc4ae', 2); break }
         fly(e.item, from, entityPos(e.by, e.player ? 1.2 : 0.4), e.player ? (sim.vacuum ? 0.22 : 0.36) : 0.3, e.player && !sim.vacuum ? 1.6 : 0.6)
         if (e.player) { puff(from.x, from.y, from.z, '#cfc4ae', sim.vacuum ? 2 : 5); audio.sfx(sim.vacuum ? 'suck' : 'pick', sim.vacuum ? 0.55 : 0.9, 0.05) } else if (Math.random() < 0.3) puff(from.x, from.y, from.z, '#cfc4ae', 2)
+        break
+      }
+      case 'psiPick': {
+        const M = sim.mountains[e.m]
+        itemWorld(M, e.idx, from)
+        if (e.gone !== false) removeInstance(M, e.idx)
+        if (flyers.length < 300) {
+          const T = e.node
+          const dist = Math.hypot(T.ix - from.x, T.iz - from.z)
+          flyers.push({ type: e.item, fx: from.x, fy: from.y + 0.4, fz: from.z, target: () => dropPoint(T, tmpP, 0), t: 0, dur: Math.min(0.85, 0.35 + dist / 65), h: 3.2 + Math.min(8, dist * 0.14), rot: Math.random() * 6, psi: true })
+        }
+        if (Math.random() < 0.45) sparkle(from.x, from.y + 0.3, from.z, '#c77dff', 3, 2.6)
+        audio.sfx('psi', 0.55, 0.09)
+        break
+      }
+      case 'psiAwake': {
+        const P = sim.player
+        ring(P.x, P.z, 9, 1.0, '#c77dff')
+        sparkle(P.x, 1.4, P.z, '#d68cff', 40, 6)
+        audio.sfx('curse', 0.9, 0)
+        break
+      }
+      case 'psiDrop': {
+        if (e.kind === 'ai') {
+          ring(e.x, e.z, 8, 1.0, '#ff85d0')
+          sparkle(e.x, 2.0, e.z, '#ff85d0', 45, 7)
+          sparkle(e.x, 2.0, e.z, '#ffd166', 25, 5)
+          audio.sfx('psiAi', 1, 0)
+        } else {
+          sparkle(e.x, 2.0, e.z, '#c77dff', 8, 2.8)
+          audio.sfx('psiOmoi', 0.4, 0.45)
+        }
+        break
+      }
+      case 'infuse': {
+        const d = e.node
+        const mx = isBelt(d) ? (d.x + d.x2) / 2 : d.x
+        const mz = isBelt(d) ? (d.z + d.z2) / 2 : d.z
+        ring(mx, mz, 7, 0.9, '#c77dff')
+        sparkle(mx, 1.4, mz, '#d68cff', 45, 6)
+        audio.sfx('curse', 0.9, 0.05)
         break
       }
       case 'give': {
@@ -944,8 +1041,9 @@ export async function createWorld(canvas, onProgress) {
         const M = sim.mountains[e.m]
         for (const m of pileMesh[M.i]) m.visible = false
         pileCore[M.i].visible = false
-        ring(M.x, M.z, M.r * 2, 1.1, '#ffd166'); sparkle(M.x, 1.5, M.z, '#ffd166', 60, 9); sparkle(M.x, 1.5, M.z, '#35b8ac', 30, 7); puff(M.x, 0.5, M.z, '#f4ead2', 20, 3)
+        ring(M.x, M.z, M.r * 2, 1.1, e.aiBonus ? '#ff6eb4' : '#ffd166'); sparkle(M.x, 1.5, M.z, '#ffd166', 60, 9); sparkle(M.x, 1.5, M.z, e.aiBonus ? '#ff6eb4' : '#35b8ac', 40, 7); puff(M.x, 0.5, M.z, '#f4ead2', 20, 3)
         audio.sfx('cleared', 0.9)
+        if (e.aiBonus) audio.sfx('psiAi', 0.9, 0)
         for (let m = 0; m < 3; m++) ui.gain(m, e.bonus, V(M.x, 2 + m * 0.6, M.z))
         break
       }
@@ -1033,6 +1131,30 @@ export async function createWorld(canvas, onProgress) {
       }
       d.mixer.update(dt)
     })
+    if (mysticGroup.visible) {
+      const want = Math.hypot(P.x - MYSTIC_POS.hx, P.z - MYSTIC_POS.hz) < 12 ? Math.atan2(P.x - MYSTIC_POS.hx, P.z - MYSTIC_POS.hz) : 0.4
+      mysticNpc.rotation.y = lerpAngle(mysticNpc.rotation.y, want, Math.min(1, dt * 5))
+      mysticOrb.position.y = 2.35 + Math.sin(time * 3.5) * 0.16
+      mysticOrb.rotation.y += dt * 2.2
+      mysticRing.rotation.z += dt * 0.6
+      mysticRing.material.opacity = sim.psi && !sim.psi.unlocked ? 0.65 + 0.3 * Math.sin(time * 4) : 0.35
+      mysticMixer.update(dt)
+      if (Math.random() < dt * (sim.psi && !sim.psi.unlocked ? 8 : 3)) {
+        const a = Math.random() * 6.28; const rr = 0.6 + Math.random() * 1.8
+        sparks.spawn(MYSTIC_POS.hx + Math.cos(a) * rr, 0.3, MYSTIC_POS.hz + Math.sin(a) * rr, 0, 1.4 + Math.random(), 0, 0.8 + Math.random() * 0.5, 0.25, 0.03, '#e0aaff', '#7b2cbf', 0.9, 0, 0)
+      }
+    }
+    const psiOn = !opts.cinematic && sim.psi && sim.psi.active
+    psiPlayerRing.visible = !!psiOn
+    if (psiOn) {
+      psiPlayerRing.position.set(P.x, 0.06, P.z)
+      psiPlayerRing.rotation.z -= dt * 2.4
+      psiPlayerRing.scale.setScalar(1 + 0.1 * Math.sin(time * 10))
+      if (Math.random() < dt * 24) {
+        const a = Math.random() * 6.28
+        sparks.spawn(P.x + Math.cos(a) * 0.9, 0.4 + Math.random() * 1.1, P.z + Math.sin(a) * 0.9, Math.cos(a) * 0.6, 1.6, Math.sin(a) * 0.6, 0.45, 0.24, 0.03, '#e0aaff', '#9d4edd', 0.95, 0, 0)
+      }
+    }
 
     // piles settle as they shrink; piles far from the view are drawn with fewer items (they sit in the haze)
     for (const M of sim.mountains) {
@@ -1102,7 +1224,7 @@ export async function createWorld(canvas, onProgress) {
         if (S.fly && c.job && (showLink || opts.links === 'all')) { const A = sim.byId.get(c.job.src); const T = sim.byId.get(c.job.dst); if (c.state === 'toSrc' && A) link(c.x, c.z, A.x, A.z, '#7ddc8a', 0.4); if (T && c.state !== 'idle') link(c.state === 'toSrc' && A ? A.x : c.x, c.state === 'toSrc' && A ? A.z : c.z, T.ix, T.iz, '#7ddc8a', 0.4) }
       } else if (isBelt(d)) {
         v.body.scale.set(1, pop, 1)
-        if (d.moving) v.tex.offset.x -= dt * SPEC.belt.speed * sim.boost / 1.1
+        if (d.moving) v.tex.offset.x -= dt * SPEC[d.kind].speed * sim.boost * (d.cursed ? 4 : 1) / 1.1
         v.funnel.visible = !d.from
         const ux = (d.x2 - d.x) / d.len; const uz = (d.z2 - d.z) / d.len
         for (let i = 0; i < d.items.length; i++) { const it = d.items[i]; dynPush(it.t, d.x + ux * it.d, 0.78, d.z + uz * it.d, 0.3, i * 1.3 + it.d, 0, 0.62) }
@@ -1160,6 +1282,26 @@ export async function createWorld(canvas, onProgress) {
         v.zone.rotation.z += dt * (inside ? 0.6 : 0.12)
         if (!d.proc) v.zone.material.color.set(matColor(d))
       }
+      if (d.cursed) {
+        if (!v.aura) {
+          const ar = isBelt(d) ? 1.4 : Math.max(1.8, (SPEC[d.kind].r || 1.4) * 1.35)
+          v.aura = auraRing(ar)
+          v.aura.renderOrder = 6
+          v.g.add(v.aura)
+        }
+        const ax = isBelt(d) ? (d.x + d.x2) / 2 : d.v ? d.v.x : d.x
+        const az = isBelt(d) ? (d.z + d.z2) / 2 : d.v ? d.v.z : d.z
+        v.aura.visible = true
+        v.aura.position.set(ax, 0.065, az)
+        v.aura.rotation.z += dt * 1.4
+        v.aura.scale.setScalar(1 + 0.08 * Math.sin(time * 5 + d.id))
+        if (Math.random() < dt * 7) {
+          let sx = ax; let sz = az
+          if (isBelt(d)) { const u = Math.random(); sx = d.x + (d.x2 - d.x) * u; sz = d.z + (d.z2 - d.z) * u }
+          else { const a = Math.random() * 6.28; const rr = Math.random() * Math.max(0.9, (SPEC[d.kind].r || 1) * 0.9); sx += Math.cos(a) * rr; sz += Math.sin(a) * rr }
+          sparks.spawn(sx, 0.4 + Math.random() * 0.8, sz, (Math.random() - 0.5) * 0.5, 1.8 + Math.random() * 1.2, (Math.random() - 0.5) * 0.5, 0.75 + Math.random() * 0.35, 0.28, 0.04, '#e0aaff', '#7b2cbf', 0.9, 0, 0)
+        }
+      } else if (v.aura) v.aura.visible = false
     }
     for (let i = linkN; i < linkPool.length; i++) linkPool[i].m.visible = false
     if (opts.preview) { const p = opts.preview; link(p.ax, p.az, p.bx, p.bz, p.ok ? '#6dffb0' : '#ff6b6b', 0.7) }
@@ -1172,8 +1314,20 @@ export async function createWorld(canvas, onProgress) {
       selRing.visible = !isBelt(sel)
       selRing.position.set(sel.x, 0.06, sel.z); selRing.scale.setScalar(r * (1 + 0.05 * Math.sin(time * 6))); selRing.rotation.z -= dt * 1.2
       reachRing.visible = isCrane(sel) || !!sel.mach || sel.kind === 'cannon'
-      if (reachRing.visible) { reachRing.position.set(sel.x, 0.05, sel.z); reachRing.scale.setScalar(SPEC[sel.kind].reach || SPEC[sel.kind].max) }
-    } else { selRing.visible = false; reachRing.visible = false }
+      reachRingCurse.visible = false
+      if (reachRing.visible) {
+        const baseR = SPEC[sel.kind].reach || SPEC[sel.kind].max
+        const rangeUp = isCrane(sel) || sel.kind === 'cannon'
+        const effR = rangeUp && sel.cursed ? baseR * PSI.infuseRangeMult : baseR
+        reachRing.position.set(sel.x, 0.05, sel.z); reachRing.scale.setScalar(effR)
+        reachRing.material.color.set(rangeUp && sel.cursed ? '#c77dff' : '#ffd166')
+        if (rangeUp && !sel.cursed && sim.psi && sim.psi.infuse) {
+          reachRingCurse.visible = true
+          reachRingCurse.position.set(sel.x, 0.045, sel.z)
+          reachRingCurse.scale.setScalar(baseR * PSI.infuseRangeMult)
+        }
+      }
+    } else { selRing.visible = false; reachRing.visible = false; reachRingCurse.visible = false }
     // blasting charges
     charges.forEach((g, i) => {
       const b = sim.blasts[i]
@@ -1199,8 +1353,9 @@ export async function createWorld(canvas, onProgress) {
       const to = f.target()
       const t = f.trail ? f.t : f.t * f.t * (3 - 2 * f.t)
       const x = f.fx + (to.x - f.fx) * t; const y = f.fy + (to.y - f.fy) * t + Math.sin(f.t * Math.PI) * f.h; const z = f.fz + (to.z - f.fz) * t
-      dynPush(f.type, x, y, z, f.rot + f.t * 6, f.rot * 2 + f.t * 4, 0, f.trail ? 0.9 : 1 - f.t * 0.35)
+      dynPush(f.type, x, y, z, f.rot + f.t * 6, f.rot * 2 + f.t * 4, 0, f.trail || f.psi ? 0.9 : 1 - f.t * 0.35)
       if (f.trail && Math.random() < dt * 22) smoke.spawn(x, y, z, 0, 0.2, 0, 0.5, 0.3, 0.6, '#efe6d2', '#d8cdb8', 0.4, 0, 1)
+      if (f.psi && Math.random() < dt * 32) sparks.spawn(x, y, z, 0, 0.3, 0, 0.35, 0.26, 0.04, '#e0aaff', '#7b2cbf', 0.9, 0, 0.5)
     }
     if (!sim.vacuum && !opts.cinematic) {
       const bx = P.x - Math.sin(player.yaw) * 0.32; const bz = P.z - Math.cos(player.yaw) * 0.32

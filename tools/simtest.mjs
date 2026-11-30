@@ -5,8 +5,9 @@
 import {
   createSim, step, build, setRecipe, throwMolotov, buildCost, buildCount, buildVisible, canAfford, canPlace, canTarget, setTo, setFilter, setMountain, moveDev, removeDev,
   mountainHas, bagCap, takes, room, toSave, isInlet, totalRemaining, clogged,
+  nearMystic, unlockPsi, buyPsiUpgrade, infuseDev, psiRate, psiMaxEnergy, psiReach, displayCount, beltCost, devReach, devMaxRange, devVcap,
 } from '../js/sim.js'
-import { BUILDS, SPEC, FLOOR, DEALERS, ITEM_TYPES, recipesOf } from '../js/data.js'
+import { BUILDS, SPEC, FLOOR, DEALERS, MYSTIC_POS, ITEM_TYPES, PSI, recipesOf, infuseCostOf } from '../js/data.js'
 
 const idle = () => ({ mx: 0, mz: 0, action: false, actionPressed: false })
 const hyp = Math.hypot
@@ -62,6 +63,9 @@ if (process.argv.includes('--units')) {
     run(sim, 40)
     ok('silver arrives by cannon, nothing else is picked', sim.mats[0] > 50 && sim.mats[1] === 0, sim.mats.join('/'))
     build(sim, 'cannon', { free: true, x: 50, z: 10 }); build(sim, 'autoCarrier', { free: true, x: 50, z: 0 })
+    sim.stage = 3; build(sim, 'press', { free: true, x: 20, z: -2 }); build(sim, 'assembler', { free: true, x: 10, z: -2 })
+    const droneDef = BUILDS.find((b) => b.id === 'drone')
+    ok('drone costs circuits', droneDef.cost[5] > 0, droneDef.cost.join('/'))
     const drone = build(sim, 'drone', { free: true, x: M.x + 6, z: M.z + M.curR + 5 })
     ok('drone placed', !!drone)
     ok('a drone cannot be given a destination', setTo(sim, drone, sim.devs[2].id) === false)
@@ -261,6 +265,97 @@ if (process.argv.includes('--units')) {
     asm.inc += 4; asm.incC[9] += 4   // four copper blocks on their way
     ok('plastic and oil still fit while copper is on its way', room(asm, 10) && room(asm, 11) && !room(asm, 9))
   }
+  {
+    // high-speed conveyor belt: unlocked after hopper2, basic materials only, ~10x plain belt throughput
+    const sim = createSim(null)
+    sim.stage = 3; sim.vacuum = true
+    build(sim, 'carrier', { free: true, x: 30, z: -22 }); build(sim, 'decS', { free: true, x: -26, z: 12 }); build(sim, 'robovac', { free: true })
+    build(sim, 'press', { free: true, x: 20, z: 10 }); build(sim, 'assembler', { free: true, x: 10, z: 10 })
+    const b2def = BUILDS.find((b) => b.id === 'belt2')
+    ok('belt2 locked before hopper2', !buildVisible(sim, b2def))
+    const hop2 = build(sim, 'hopper2', { free: true, x: -4, z: -2 })
+    ok('belt2 visible after hopper2 and costs only basic materials', buildVisible(sim, b2def) && beltCost(10, 'belt2').slice(3).every((c) => c === 0), beltCost(10, 'belt2').join('/'))
+    const dec1 = build(sim, 'decS', { free: true, x: -20, z: 2 })
+    const dec2 = build(sim, 'decS', { free: true, x: 12, z: 2 })
+    const b1 = build(sim, 'belt', { free: true, x: -12, z: dec1.iz, x2: dec1.ix, z2: dec1.iz })
+    const b2 = build(sim, 'belt2', { free: true, x: hop2.ix, z: hop2.iz, x2: dec2.ix, z2: dec2.iz })
+    dec1.cap = 200; dec2.cap = 200
+    for (let i = 0; i < 80; i++) { b1.buf.push(0); b1.cnt[0]++; hop2.buf.push(0); hop2.cnt[0]++ }
+    run(sim, 20)
+    const n1 = dec1.buf.length + dec1.done; const n2 = dec2.buf.length + dec2.done
+    ok('belt2 delivers ~10x plain belt', n1 > 0 && n2 >= n1 * 5 && n2 >= 75, `belt1=${n1} belt2=${n2}`)
+  }
+  {
+    // Loop 2 & Loop 3 scaling, mysterious old man, psychokinesis, 想い/愛, auto-psi, 4x curse infusion, save/load
+    const sim1 = createSim(null, { loop: 1 })
+    const sim2 = createSim(null, { loop: 2 })
+    const sim3 = createSim(null, { loop: 3 })
+    ok('loop 2 is 10x actual / 100x display', totalRemaining(sim2) === totalRemaining(sim1) * 10 && displayCount(sim2, totalRemaining(sim2)) === totalRemaining(sim1) * 100, `actual=${totalRemaining(sim2)} disp=${displayCount(sim2, totalRemaining(sim2))}`)
+    ok('loop 3 is 100x actual / 10000x display', totalRemaining(sim3) === totalRemaining(sim1) * 100 && displayCount(sim3, totalRemaining(sim3)) === totalRemaining(sim1) * 10000, `actual=${totalRemaining(sim3)} disp=${displayCount(sim3, totalRemaining(sim3))}`)
+    sim2.player.x = MYSTIC_POS.hx; sim2.player.z = MYSTIC_POS.hz
+    ok('player near mysterious old man in Loop 2', nearMystic(sim2) && !nearMystic(sim1))
+    ok('unlockPsi activates psychokinesis with full energy', unlockPsi(sim2) && sim2.psi.unlocked && sim2.psi.energy === psiMaxEnergy(sim2))
+    const M0 = sim2.mountains[0]
+    sim2.player.x = M0.x; sim2.player.z = M0.z + M0.curR + 1.5
+    const beforeRem = M0.remaining
+    // hold Space for 3s: psychokinesis should fly ~9 items directly to dealers without filling bag!
+    for (let i = 0; i < 90; i++) step(sim2, { mx: 0, mz: 0, action: true, actionPressed: i === 0 }, 1 / 30)
+    const sent = beforeRem - M0.remaining
+    ok('manual psychokinesis flies junk directly at 2x crane rate', sent >= 14 && sent <= 24 && sim2.bag.length === 0 && sim2.psi.energy < psiMaxEnergy(sim2), `sent=${sent} bag=${sim2.bag.length} E=${sim2.psi.energy.toFixed(1)}`)
+    // drain remaining energy while holding Space: should fall back to normal hand picking and stay exhausted until MAX!
+    sim2.psi.energy = 0.05
+    for (let i = 0; i < 60; i++) step(sim2, { mx: 0, mz: 0, action: true, actionPressed: i % 8 === 0 }, 1 / 30)
+    ok('when Curse Energy runs out, stays on cooldown until MAX and falls back to normal picking', sim2.bag.length > 0 && sim2.psi.exhausted && sim2.psi.energy < psiMaxEnergy(sim2), `bag=${sim2.bag.length} exh=${sim2.psi.exhausted} E=${sim2.psi.energy.toFixed(1)}`)
+    // wait until fully recharged to MAX (~8s)
+    run(sim2, 9)
+    ok('psychokinesis ready again once energy reaches MAX', !sim2.psi.exhausted && sim2.psi.energy === psiMaxEnergy(sim2), `exh=${sim2.psi.exhausted} E=${sim2.psi.energy.toFixed(1)}`)
+    // upgrades using 想い & 愛 only (3x omoi costs)
+    sim2.psi.omoi = 4000; sim2.psi.ai = 12
+    for (let i = 0; i < 10; i++) { buyPsiUpgrade(sim2, 'dur'); buyPsiUpgrade(sim2, 'pow') }
+    for (let i = 0; i < 6; i++) buyPsiUpgrade(sim2, 'rng')
+    ok('愛 skills unlock infuse, overdrive, auto (愛5)', buyPsiUpgrade(sim2, 'infuse') && buyPsiUpgrade(sim2, 'overdrive') && buyPsiUpgrade(sim2, 'auto') && sim2.psi.ai === 2)
+    ok('max psychokinesis reaches >= 5x longCannon (~3000/min)', psiRate(sim2) * 60 >= 3000, `${Math.round(psiRate(sim2) * 60)}/min`)
+    ok('lv6 psi reach is Infinity', psiReach(sim2) === Infinity, String(psiReach(sim2)))
+    // auto psychokinesis works without pressing Space even from far away at Lv 6 reach, and Space returns to normal picking when near
+    sim2.bag.length = 0
+    sim2.player.x = 55; sim2.player.z = 18
+    const beforeAuto = M0.remaining
+    for (let i = 0; i < 30; i++) step(sim2, idle(), 1 / 30)
+    ok('auto psychokinesis works from anywhere at Lv 6 without Space', beforeAuto - M0.remaining >= 10 && sim2.bag.length === 0, `picked=${beforeAuto - M0.remaining}`)
+    sim2.player.x = M0.x; sim2.player.z = M0.z + M0.curR + 1.5
+    for (let i = 0; i < 30; i++) step(sim2, { mx: 0, mz: 0, action: true, actionPressed: i === 0 }, 1 / 30)
+    ok('after auto psychokinesis, Space returns to normal picking', sim2.bag.length > 0, `bag=${sim2.bag.length}`)
+    // 4x curse infusion on decomposer, crane/cannon 1.5x range, drone 2x capacity, belt 4x speed
+    sim2.vacuum = true; sim2.stage = 3
+    build(sim2, 'carrier', { free: true, x: 24, z: 12 })
+    const dNorm = build(sim2, 'decS', { free: true, x: -16, z: 2 })
+    const dCurse = build(sim2, 'decS', { free: true, x: -8, z: 2 })
+    ok('infuse machine with purple aura', infuseDev(sim2, dCurse) && dCurse.cursed)
+    for (let i = 0; i < 20; i++) { dNorm.buf.push(0); dNorm.cnt[0]++; dCurse.buf.push(0); dCurse.cnt[0]++ }
+    run(sim2, 2)
+    ok('cursed machine runs 4x faster', dCurse.done >= dNorm.done * 3.5, `norm=${dNorm.done} cursed=${dCurse.done}`)
+    build(sim2, 'robovac', { free: true }); build(sim2, 'robovac', { free: true })
+    const cr = build(sim2, 'crane', { free: true, x: M0.x - 5, z: M0.z + M0.curR + 2 })
+    const cn = build(sim2, 'cannon', { free: true, x: 5, z: -19 })
+    build(sim2, 'press', { free: true, x: 20, z: 10 }); build(sim2, 'assembler', { free: true, x: 10, z: 10 })
+    const dr = build(sim2, 'drone', { free: true, x: 0, z: 10 })
+    const r0 = devReach(cr); const m0 = devMaxRange(cn); const vc0 = devVcap(dr); const cap0 = dr.cap
+    infuseDev(sim2, cr); infuseDev(sim2, cn); infuseDev(sim2, dr)
+    ok('cursed crane & cannon get 1.5x reach/range', Math.abs(devReach(cr) - r0 * 1.5) < 0.01 && Math.abs(devMaxRange(cn) - m0 * 1.5) < 0.01, `cr=${devReach(cr)} cn=${devMaxRange(cn)}`)
+    ok('cursed drone gets 2x capacity', devVcap(dr) === vc0 * 2 && dr.cap === cap0 * 2, `vcap=${devVcap(dr)} cap=${dr.cap}`)
+    ok('tiered curse infuse costs (12 / 6 / 1)', infuseCostOf('crane') === 12 && infuseCostOf('cannon') === 12 && infuseCostOf('carrier') === 6 && infuseCostOf('decS') === 6 && infuseCostOf('belt') === 1 && infuseCostOf('hopper') === 1)
+    ok('愛 drop rate is 10x (~0.1% -> ~5 per mountain)', PSI.aiChance === 0.001 && PSI.infuseDropMult === 1.2)
+    // clearing a mountain in Loop 2 awards +5 愛 bonus
+    const aiBefore = sim2.psi.ai
+    M0.stock.fill(0); M0.alive.fill(0); M0.stock[0] = 1; M0.alive[0] = 1; M0.remaining = 1; M0.remBy = [1, 0, 0, 0]; M0.types[0] = 0
+    sim2.player.x = M0.x; sim2.player.z = M0.z + M0.curR + 1.2
+    step(sim2, { mx: 0, mz: 0, action: true, actionPressed: true }, 1 / 30)
+    ok('clearing a mountain in Loop 2 grants +5 愛 bonus', M0.cleared && sim2.psi.ai >= aiBefore + 5, `ai ${aiBefore} -> ${sim2.psi.ai}`)
+    // save / load round-trip in Loop 2
+    const s2 = JSON.parse(JSON.stringify(toSave(sim2)))
+    const sim2b = createSim(s2)
+    ok('Loop 2 save / load keeps loop, mountains, psi, cursed machines', sim2b.loop === 2 && totalRemaining(sim2b) === totalRemaining(sim2) && sim2b.psi.auto && sim2b.devs.some((d) => d.cursed) && sim2b.devs.find((d) => d.kind === 'drone').cap === cap0 * 2, `${JSON.stringify(s2).length} bytes`)
+  }
   process.exit()
 }
 
@@ -286,9 +381,12 @@ function rimSpot(id, M, extra, a0 = Math.PI / 2) {
   }
   return null
 }
-function floorSpot(id) {
-  for (let z = FLOOR.z0 + 3; z < FLOOR.z1 - 4; z += 7) for (let x = FLOOR.x0 + 4; x < FLOOR.x1 - 3; x += 6) if (!canPlace(sim, id, { x, z })) return { x, z }
-  return null
+function floorSpot(id, near) {
+  const cands = []
+  for (let z = FLOOR.z0 + 3; z < FLOOR.z1 - 4; z += 6) for (let x = FLOOR.x0 + 4; x < FLOOR.x1 - 3; x += 6) if (!canPlace(sim, id, { x, z })) cands.push({ x, z })
+  if (!cands.length) return null
+  if (near) cands.sort((a, b) => hyp(a.x - near.x, a.z - near.z) - hyp(b.x - near.x, b.z - near.z))
+  return cands[0]
 }
 function wire(d) {
   if (d.kind === 'carrier') {
@@ -316,9 +414,24 @@ function wire(d) {
     if (T) setTo(sim, d, T.id)
     else if (!seen.has('far' + d.id)) { seen.add('far' + d.id); log('cannon has nothing in range') }
   } else if (d.kind === 'press') {
-    setRecipe(sim, d, (d.no - 1) % 3)   // 1: silver, 2: plastic, 3: copper blocks; drones carry them on
+    setRecipe(sim, d, (d.no - 1) % 3)   // 1: silver, 2: plastic, 3: copper blocks
+    const outCat = ITEM_TYPES[recipesOf('press')[d.recipe].out].mat
+    const A = of('assembler').find((a) => !canTarget(sim, d, a) && a.acc[outCat])
+    if (A) setTo(sim, d, A.id)
+  } else if (d.kind === 'decL') {
+    const A = of('assembler').find((a) => !canTarget(sim, d, a) && a.recipe === 1) || of('assembler').find((a) => !canTarget(sim, d, a))
+    if (A) setTo(sim, d, A.id)
   } else if (d.kind === 'assembler') {
-    setRecipe(sim, d, (d.no - 1) % 2)   // 1: gears, 2: circuits
+    setRecipe(sim, d, d.no === 1 ? 1 : 0)   // #1: circuits (unlocks drones!), #2: gears
+    const dep = of('depot').find((p) => !canTarget(sim, d, p))
+    if (dep) setTo(sim, d, dep.id)
+    for (const p of of('press')) {
+      const outCat = ITEM_TYPES[recipesOf('press')[p.recipe].out].mat
+      if (!p.to && !canTarget(sim, p, d) && d.acc[outCat]) setTo(sim, p, d.id)
+    }
+    for (const r of of('decL')) if (!r.to && !canTarget(sim, r, d)) setTo(sim, r, d.id)
+  } else if (d.kind === 'depot') {
+    for (const a of of('assembler')) if (!a.to && !canTarget(sim, a, d)) setTo(sim, a, d.id)
   } else if (d.kind === 'crane') {
     const T = sim.devs.filter((c) => isInlet(c) && !canTarget(sim, d, c) && (c.acc[0] || c.acc[1] || c.acc[2])).sort((a, b) => (b.kind === 'cannon') - (a.kind === 'cannon') || hyp(a.ix - d.x, a.iz - d.z) - hyp(b.ix - d.x, b.iz - d.z))[0]
     if (T) setTo(sim, d, T.id)
@@ -328,9 +441,12 @@ function place(id) {
   const def = BUILDS.find((b) => b.id === id)
   if (def.place === 'none') { const r = build(sim, id); if (r && r !== true) wire(r); return r }
   let o = null
-  if (['belt', 'hopper', 'hopper2', 'extractor', 'bigCrane', 'longCannon'].includes(id)) return null   // covered by --units
+  if (['belt', 'belt2', 'hopper', 'hopper2', 'extractor', 'bigCrane', 'longCannon'].includes(id)) return null   // covered by --units
   if (id === 'drone') o = floorSpot(id)
-  if (def.place === 'mount') { const M = busiest(); o = { x: M.x, z: M.z + M.curR + 1 } } else if (SPEC[id].floor || id === 'disposer') o = floorSpot(id)
+  if (def.place === 'mount') { const M = busiest(); o = { x: M.x, z: M.z + M.curR + 1 } } else if (SPEC[id].floor || id === 'disposer') {
+    const hub = ['press', 'assembler', 'depot', 'decL'].includes(id) ? (of('assembler')[0] || of('press')[0] || { x: 10, z: 4 }) : null
+    o = floorSpot(id, hub)
+  }
   else if (id === 'crane') {
     const anchor = [...of('cannon'), ...of('autoCarrier'), ...of('carrier')].find((c) => { const M = nearestM(c); return M && sim.devs.filter((k) => k.kind === 'crane' && k.to === c.id).length < (c.kind === 'carrier' ? 1 : 3) })
     if (anchor) { const M = nearestM(anchor); o = rimSpot(id, M, 1.6, Math.atan2(anchor.z - M.z, anchor.x - M.x) + 0.25) } else o = rimSpot(id, busiest(), 1.6)
@@ -342,14 +458,15 @@ function place(id) {
 }
 /** Refineries hand their oil cans to a depot in reach (oil stock). */
 function wireRefineries() {
-  // once every mountain is open the player sets up the vacuums again, once: oil to the refinery, silver and plastic to the presses
-  if (sim.stage < 3 || !of('decL').length || !of('press').length) return
+  // once every mountain is open and all three presses exist, assign vacuums to presses and refineries
+  if (sim.stage < 3 || !of('decL').length || of('press').length < 3) return
   for (const d of sim.devs) if (d.kind === 'robovac' && !d.late) { d.late = 1; wire(d) }
 }
 const nearestM = (c) => sim.mountains.filter((M) => M.unlocked && M.remaining > 0).sort((a, b) => (hyp(a.x - c.x, a.z - c.z) - a.curR) - (hyp(b.x - c.x, b.z - c.z) - b.curR))[0]
 function manage() {
   wireRefineries()
   for (const d of sim.devs) {
+    if ((d.kind === 'press' || d.kind === 'decL' || d.kind === 'assembler') && (!d.to || d.reason === 'noAccept')) wire(d)
     if (d.kind === 'carrier') { const m = d.filter.indexOf(1); const p = procFor(m); if (p && p.id !== d.to && sim.byId.get(d.to)?.kind === 'dealer') setTo(sim, d, p.id) }
     if (d.kind === 'robovac' && (d.reason === 'noItems' || d.reason === 'noTarget' || d.reason === 'noAccept')) {
       wire(d)

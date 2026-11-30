@@ -5,9 +5,10 @@
 // every mover sends its junk (to) and which materials it handles (filter). What an inlet accepts follows from the
 // chain behind it, so junk never enters a route that cannot process it.
 import {
-  ITEM_TYPES, TREASURE, MOUNTAINS, DEALERS, FLOOR, SPAWN, BOUNDS, BUTTON_POS, WORKBENCH, AUTO,
-  SPEC, PLAYER, BUILDS, TURBO_STEP, BLAST, BELT_COST, CLEAR_BONUS, UNLOCK_AT, profile, wobble,
-  NM, NS, NC, JUNK_TYPES, recipesOf, isCrane, isCannon, isHopper, MOLOTOV,
+  ITEM_TYPES, TREASURE, MOUNTAINS, DEALERS, MYSTIC_POS, FLOOR, SPAWN, BOUNDS, BUTTON_POS, WORKBENCH, AUTO,
+  SPEC, PLAYER, BUILDS, TURBO_STEP, BLAST, BELT_COST, BELT2_COST, CLEAR_BONUS, UNLOCK_AT, profile, wobble,
+  NM, NS, NC, JUNK_TYPES, recipesOf, isCrane, isCannon, isHopper, isBelt, isBeltId, MOLOTOV,
+  PSI, actualMult, dispPerActual, infuseCostOf,
 } from './data.js'
 
 const MAT = ITEM_TYPES.map((t) => t.mat)
@@ -24,19 +25,21 @@ function mulberry32(a) {
 
 // ---------------------------------------------------------------- mountains
 
-function makeMountain(def, i) {
+function makeMountain(def, i, loop = 1) {
   const rnd = mulberry32(1000 + i * 7919)
-  const n = def.n
-  const types = new Uint8Array(n)
-  const upos = new Float32Array(n * 3)   // position on the unit mound (radius 1, height 1)
-  const lift = new Float32Array(n)
-  const rot = new Float32Array(n * 3)
-  const scale = new Float32Array(n)
-  const ang = new Float32Array(n)
-  const jit = new Float32Array(n)
+  const mult = actualMult(loop)
+  const vn = def.n
+  const n = vn * mult
+  const types = new Uint8Array(vn)
+  const upos = new Float32Array(vn * 3)   // position on the unit mound (radius 1, height 1)
+  const lift = new Float32Array(vn)
+  const rot = new Float32Array(vn * 3)
+  const scale = new Float32Array(vn)
+  const ang = new Float32Array(vn)
+  const jit = new Float32Array(vn)
   const p1 = rnd() * 6.28; const p2 = rnd() * 6.28
   const remBy = [0, 0, 0, 0]
-  for (let j = 0; j < n; j++) {
+  for (let j = 0; j < vn; j++) {
     let u = Math.pow(rnd(), 0.6)
     if (rnd() < 0.07) u = 1 + rnd() * 0.09   // scree around the foot
     const a = rnd() * Math.PI * 2 - Math.PI
@@ -48,11 +51,11 @@ function makeMountain(def, i) {
     scale[j] = 1.45 + rnd() * 0.8
     ang[j] = a
     jit[j] = rnd() * 1.5 + (1 - Math.min(1, u)) * 0.5
-    remBy[MAT[types[j]]]++
+    remBy[MAT[types[j]]] += mult
   }
   const M = {
-    i, x: def.x, z: def.z, r: def.r, h: def.h, n, p1, p2, types, upos, lift, rot, scale, ang, jit,
-    alive: new Uint8Array(n).fill(1), remaining: n, removed: 0, remBy, unlocked: i === 0, grp: def.grp, curR: def.r, cleared: false,
+    i, x: def.x, z: def.z, r: def.r, h: def.h, vn, baseN: def.n, mult, n, p1, p2, types, upos, lift, rot, scale, ang, jit,
+    alive: new Uint8Array(vn).fill(1), stock: new Uint16Array(vn).fill(mult), remaining: n, removed: 0, remBy, unlocked: i === 0, grp: def.grp, curR: def.r, cleared: false,
     treasureAlive: false, treasureRank: 0,
   }
   if (i === MOUNTAINS.length - 1) {
@@ -80,25 +83,29 @@ const ALL = [1, 1, 1, 1]
  * Returns { idx, type } or null. idx -1 is the treasure.
  */
 function pickItem(M, mask, px, pz, side = 0.3) {
-  if (M.treasureAlive && M.removed >= M.treasureRank) { M.treasureAlive = false; updateCurR(M); return { idx: -1, type: TREASURE } }
+  if (M.treasureAlive && M.removed >= M.treasureRank) { M.treasureAlive = false; updateCurR(M); return { idx: -1, type: TREASURE, gone: true } }
   if (!mountainHas(M, mask)) return null
   const want = Math.atan2(pz - M.z, px - M.x)
   let best = -1; let bs = 1e9
-  const { types, alive, ang, jit, n } = M
-  for (let j = 0; j < n; j++) {
+  const { types, alive, ang, jit, vn } = M
+  for (let j = 0; j < vn; j++) {
     if (!alive[j] || !mask[MAT[types[j]]]) continue
     let da = Math.abs(ang[j] - want); if (da > Math.PI) da = 2 * Math.PI - da
     const s = da * side + jit[j]
     if (s < bs) { bs = s; best = j }
   }
   if (best < 0) return null
-  takeOff(M, best)
-  return { idx: best, type: types[best] }
+  const gone = takeOff(M, best)
+  return { idx: best, type: types[best], gone }
 }
 function takeOff(M, j) {
-  M.alive[j] = 0; M.remaining--; M.removed++
+  M.stock[j]--
+  const gone = M.stock[j] <= 0
+  if (gone) { M.stock[j] = 0; M.alive[j] = 0 }
+  M.remaining--; M.removed++
   M.remBy[MAT[M.types[j]]]--
   updateCurR(M)
+  return gone
 }
 
 function bytesToB64(u8) {
@@ -129,10 +136,14 @@ export function buildCount(sim, id) {
   for (const d of sim.devs) if (d.kind === id) n++
   return n
 }
-export function beltCost(len) { const c = BELT_COST.base + Math.ceil(len * BELT_COST.perM); return [c, c, c, 0, 0, 0, 0, 0] }
+export function beltCost(len, id = 'belt') {
+  const bc = id === 'belt2' ? BELT2_COST : BELT_COST
+  const c = bc.base + Math.ceil(len * bc.perM)
+  return [c, c, c, 0, 0, 0, 0, 0]
+}
 /** Price of the next copy. For belts pass { len }. */
 export function buildCost(sim, def, o) {
-  if (isBeltId(def.id)) return beltCost(o && o.len ? o.len : SPEC.belt.min)
+  if (isBeltId(def.id)) return beltCost(o && o.len ? o.len : SPEC[def.id].min, def.id)
   const k = Math.pow(def.grow || 1, buildCount(sim, def.id))
   return def.cost.map((c) => Math.round(c * k))
 }
@@ -152,6 +163,7 @@ function addDev(sim, kind, x, z, o = {}) {
     id: sim.nextId++, kind, no: no + 1, x, z, ix: x, iz: z, zone: S.zone || 0, cap: S.cap || 0,
     buf: [], cnt: new Array(NC).fill(0), inc: 0, to: 0, filter: [1, 1, 1, 1], acc: new Array(NC).fill(0), util: 0, reason: 'idle', paid: new Array(NS).fill(0),
     proc: !!S.proc, goods: !!S.goods, dispose: !!S.dispose, mach: !!S.mach, mobile: !!S.mobile, mat: S.mat ?? -1, prog: 0, done: 0, dir: 0,
+    cursed: false,
   }
   d.incC = new Array(NC).fill(0)   // incoming items already on their way, per category
   if (S.mach) { d.recipe = 0; d.obuf = []; d.crafting = false; d.giveT = 0 }
@@ -292,15 +304,22 @@ export function distToDev(d, x, z) {
   return Math.min(hyp(d.x - x, d.z - z), SPEC[d.kind].front ? hyp(d.ix - x, d.iz - z) : 1e9)
 }
 
-function fixedColliders() {
-  return [
+function fixedColliders(loop = 1) {
+  const list = [
     ...DEALERS.map((p) => ({ x: p.x, z: p.z, r: 2.1 })),
     ...DEALERS.map((p) => ({ x: p.ix, z: p.iz, r: 1.6, soft: true })),
     { x: WORKBENCH.x, z: WORKBENCH.z, r: 1.5 },
     { x: BUTTON_POS.x, z: BUTTON_POS.z, r: 2.4, soft: true },
   ]
+  if (loop >= 2) {
+    list.push({ x: MYSTIC_POS.x, z: MYSTIC_POS.z, r: 2.1 })
+    list.push({ x: MYSTIC_POS.hx, z: MYSTIC_POS.hz, r: 1.6, soft: true })
+  }
+  return list
 }
-const FIXED = fixedColliders()
+const FIXED1 = fixedColliders(1)
+const FIXED2 = fixedColliders(2)
+const fixedOf = (sim) => (sim.loop >= 2 ? FIXED2 : FIXED1)
 
 /**
  * Can this be put here? Returns '' or the reason (a dictionary key suffix).
@@ -325,17 +344,17 @@ export function canPlace(sim, id, o, self = null) {
     if (o.x2 == null) return ''
     if (!inB(o.x2, o.z2, 1.5)) return 'bounds'
     const len = hyp(o.x2 - x, o.z2 - z)
-    if (len < SPEC.belt.min) return 'short'
-    if (len > SPEC.belt.max + 0.01) return 'long'
+    if (len < S.min) return 'short'
+    if (len > S.max + 0.01) return 'long'
     for (const M of sim.mountains) {
       if (!M.unlocked) { if (segDist(M.x, M.z, x, z, o.x2, o.z2) < M.r) return 'locked'; continue }
       if (M.curR > 0 && segDist(M.x, M.z, x, z, o.x2, o.z2) < M.curR * 0.9) return 'cross'
     }
-    for (const c of FIXED) if (!c.soft && segDist(c.x, c.z, x, z, o.x2, o.z2) < c.r * 0.55) return 'overlap'
+    for (const c of fixedOf(sim)) if (!c.soft && segDist(c.x, c.z, x, z, o.x2, o.z2) < c.r * 0.55) return 'overlap'
     return ''
   }
   if (S.floor && !(x > FLOOR.x0 + r * 0.6 && x < FLOOR.x1 - r * 0.6 && z > FLOOR.z0 + r * 0.6 && z + (S.front || 0) < FLOOR.z1)) return 'floor'
-  for (const c of FIXED) if (hyp(c.x - x, c.z - z) < c.r + r * 0.8) return 'overlap'
+  for (const c of fixedOf(sim)) if (hyp(c.x - x, c.z - z) < c.r + r * 0.8) return 'overlap'
   for (const d of sim.devs) {
     if (d === self || d.fixed || d.mobile || isBelt(d)) continue
     const rr = (SPEC[d.kind].r + r) * 0.82
@@ -343,7 +362,7 @@ export function canPlace(sim, id, o, self = null) {
     if (SPEC[d.kind].front && hyp(d.ix - x, d.iz - z) < r * 0.7 + 0.8) return 'overlap'
     if (S.front && hyp(d.x - x, d.z - (z + S.front)) < SPEC[d.kind].r * 0.7 + 0.8) return 'overlap'
   }
-  if ((id === 'crane' || id === 'bigCrane') && !craneMountain(sim, x, z, ALL, SPEC[id].reach)) return 'needMountain'
+  if ((id === 'crane' || id === 'bigCrane') && !craneMountain(sim, x, z, ALL, SPEC[id].reach * (self && self.cursed ? PSI.infuseRangeMult : 1))) return 'needMountain'
   return ''
 }
 
@@ -357,14 +376,21 @@ function craneMountain(sim, x, z, mask = ALL, reach = SPEC.crane.reach) {
   return best
 }
 
+/** Effective crane/machine reach (cursed cranes reach 1.5x farther). */
+export const devReach = (d) => (SPEC[d.kind].reach || 0) * (isCrane(d) && d.cursed ? PSI.infuseRangeMult : 1)
+/** Effective cannon max range (cursed cannons shoot 1.5x farther). */
+export const devMaxRange = (d) => (SPEC[d.kind].max || 0) * (isCannon(d) && d.cursed ? PSI.infuseRangeMult : 1)
+/** Effective drone carry capacity (cursed drones carry 2x). */
+export const devVcap = (d) => (SPEC[d.kind].vcap || 0) * (d.kind === 'drone' && d.cursed ? PSI.infuseDroneCapMult : 1)
+
 /** Can device d send to T? Returns '' or the reason. */
 export function canTarget(sim, d, T) {
   if (!T || T === d || !isInlet(T)) return 'notInlet'
   if (isBelt(d) || d.proc || isHopper(d) || d.kind === 'extractor') return 'notInlet'
   const dist = hyp(T.ix - d.x, T.iz - d.z)
-  if (isCrane(d) && dist > SPEC[d.kind].reach) return 'far'
+  if (isCrane(d) && dist > devReach(d)) return 'far'
   if (d.mach && dist > SPEC[d.kind].reach) return 'far'
-  if (isCannon(d) && (dist < SPEC[d.kind].min || dist > SPEC[d.kind].max)) return dist < SPEC[d.kind].min ? 'near' : 'far'
+  if (isCannon(d) && (dist < SPEC[d.kind].min || dist > devMaxRange(d))) return dist < SPEC[d.kind].min ? 'near' : 'far'
   return ''
 }
 
@@ -413,6 +439,7 @@ export function removeDev(sim, d) {
   if (d.shots) for (const s of d.shots) { const T = sim.byId.get(s.to); if (T) unreserve(T, s.type, 1) }
   for (const t of dump) spill(sim, t, d.x, d.z)
   for (let m = 0; m < NS; m++) sim.mats[m] += d.paid[m]
+  if (d.cursed) sim.psi.omoi += infuseCostOf(d)
   sim.devs.splice(sim.devs.indexOf(d), 1); sim.byId.delete(d.id)
   for (const e of sim.devs) if (e.to === d.id) e.to = 0
   sim.dirty = true
@@ -424,7 +451,7 @@ export function removeDev(sim, d) {
 export function moveDev(sim, d, o) {
   if (!d || d.fixed || d.mobile || SPEC[d.kind].anchored || canPlace(sim, d.kind, o, d)) return false
   if (isBelt(d)) {
-    const cost = beltCost(hyp(o.x2 - o.x, o.z2 - o.z))
+    const cost = beltCost(hyp(o.x2 - o.x, o.z2 - o.z), d.kind)
     const diff = cost.map((c, m) => c - d.paid[m])
     if (!diff.every((c, m) => sim.mats[m] >= c)) return false
     diff.forEach((c, m) => { sim.mats[m] -= c })
@@ -493,9 +520,93 @@ function afterRemoval(sim, M) {
   checkUnlocks(sim)
   if (M.remaining === 0 && !M.cleared && !M.treasureAlive) {
     M.cleared = true
-    const b = Math.round(M.n * CLEAR_BONUS)
+    const b = Math.round(M.baseN * CLEAR_BONUS)
     for (let m = 0; m < 3; m++) sim.mats[m] += b
-    emit(sim, { type: 'cleared', m: M.i, bonus: b })
+    const aiBonus = sim.loop >= 2 ? PSI.clearAiBonus : 0
+    if (aiBonus > 0) sim.psi.ai += aiBonus
+    emit(sim, { type: 'cleared', m: M.i, bonus: b, aiBonus })
+  }
+}
+
+// ---------------------------------------------------------------- curse power (Loop 2+)
+
+const devBoost = (sim, d) => sim.boost * (d && d.cursed ? PSI.infuseMult : 1)
+
+export const psiMaxEnergy = (sim) => PSI.baseEnergy + sim.psi.lvDur * 6
+export const psiRegen = (sim) => PSI.baseRegen + sim.psi.lvDur * 0.7
+export const psiReach = (sim) => PSI.reachLevels[Math.min(PSI.reachLevels.length - 1, Math.max(0, sim.psi.lvRng | 0))]
+export const psiRate = (sim) => PSI.baseRate * Math.pow(1.14, sim.psi.lvPow) * (1 + sim.psi.lvRng * 0.14) * (sim.psi.overdrive ? 2.0 : 1)
+
+export function psiLevel(sim, id) {
+  const P = sim.psi
+  switch (id) {
+    case 'dur': return P.lvDur
+    case 'pow': return P.lvPow
+    case 'rng': return P.lvRng
+    case 'infuse': return P.infuse ? 1 : 0
+    case 'overdrive': return P.overdrive ? 1 : 0
+    case 'auto': return P.auto ? 1 : 0
+    default: return 0
+  }
+}
+export function psiUpgradeCost(sim, id) {
+  const def = PSI.upgrades.find((u) => u.id === id)
+  if (!def) return null
+  const lv = psiLevel(sim, id)
+  if (lv >= def.max) return null
+  return { cur: def.cur, cost: def.costs[lv] }
+}
+export function canAffordPsi(sim, id) {
+  const c = psiUpgradeCost(sim, id)
+  return !!c && sim.psi[c.cur] >= c.cost
+}
+export function buyPsiUpgrade(sim, id) {
+  const c = psiUpgradeCost(sim, id)
+  if (!c || sim.psi[c.cur] < c.cost) return false
+  sim.psi[c.cur] -= c.cost
+  const P = sim.psi
+  if (id === 'dur') { P.lvDur++; P.energy = Math.min(psiMaxEnergy(sim), P.energy + 6) }
+  else if (id === 'pow') P.lvPow++
+  else if (id === 'rng') P.lvRng++
+  else if (id === 'infuse') P.infuse = true
+  else if (id === 'overdrive') P.overdrive = true
+  else if (id === 'auto') { P.auto = true; P.exhausted = false; P.energy = psiMaxEnergy(sim) }
+  emit(sim, { type: 'psiUpgrade', id })
+  return true
+}
+export function unlockPsi(sim) {
+  if (sim.psi.unlocked) return false
+  sim.psi.unlocked = true
+  sim.psi.energy = psiMaxEnergy(sim)
+  sim.psi.exhausted = false
+  emit(sim, { type: 'psiAwake' })
+  return true
+}
+export function infuseDev(sim, d) {
+  const cost = d ? infuseCostOf(d) : 0
+  if (!sim.psi.infuse || !d || d.fixed || d.cursed || sim.psi.omoi < cost) return false
+  sim.psi.omoi -= cost
+  d.cursed = true
+  if (d.kind === 'drone' || isHopper(d)) d.cap = SPEC[d.kind].cap * PSI.infuseDroneCapMult
+  emit(sim, { type: 'infuse', node: d })
+  return true
+}
+function rollPsiDrops(sim, count, x, z, mult = 1) {
+  if (sim.loop < 2) return
+  const P = sim.psi
+  const oCh = PSI.omoiChance * mult
+  const aCh = PSI.aiChance * mult
+  for (let i = 0; i < count; i++) {
+    if (Math.random() < oCh) {
+      P.omoi++
+      emit(sim, { type: 'psiDrop', kind: 'omoi', x, z })
+    }
+    P.pityAi += mult
+    if (Math.random() < aCh || P.pityAi >= PSI.aiPity) {
+      P.pityAi = 0
+      P.ai++
+      emit(sim, { type: 'psiDrop', kind: 'ai', x, z })
+    }
   }
 }
 
@@ -521,7 +632,7 @@ function stepProc(sim, p, dt) {
   p.reason = busy ? (p.buf.length >= p.cap ? 'queueFull' : 'working') : 'idle'
   if (!busy) { p.prog = 0; return }
   const rate = SPEC[p.kind].rate
-  p.prog += p.kind === 'dealer' ? dt : dt * sim.boost
+  p.prog += p.kind === 'dealer' ? dt : dt * devBoost(sim, p)
   while (p.prog >= rate && p.buf.length) {
     p.prog -= rate
     const t = takeAt(p, 0)
@@ -537,6 +648,7 @@ function stepProc(sim, p, dt) {
     for (let m = 0; m < NM; m++) sim.mats[m] += y[m]
     const good = p.goods ? MAT[t] : -1
     if (good >= 4 && good < 8) { sim.mats[good]++; sim.stats.goods++ }
+    if (!p.goods) rollPsiDrops(sim, 1, p.x, p.z, p.cursed ? PSI.infuseDropMult : 1)
     emit(sim, { type: 'processed', node: p, item: t, y, good })
   }
 }
@@ -546,9 +658,10 @@ function stepMach(sim, d, dt) {
   const R = recipesOf(d.kind)[d.recipe]
   const T = sim.byId.get(d.to)
   const outCat = ITEM_TYPES[R.out].mat
+  const b = devBoost(sim, d)
   d.giveT -= dt
   if (d.obuf.length && d.giveT <= 0 && T && takes(T, d.obuf[0]) && room(T, d.obuf[0])) {
-    const t = d.obuf.shift(); push(T, t); d.giveT = 0.22 / sim.boost
+    const t = d.obuf.shift(); push(T, t); d.giveT = 0.22 / b
     emit(sim, { type: 'give', fx: d.x, fz: d.z - 0.6, fy: 2.2, node: T, item: t })
   }
   if (!d.crafting && d.obuf.length < 8 && R.in.every(([c, n]) => d.cnt[c] >= n)) {
@@ -556,8 +669,13 @@ function stepMach(sim, d, dt) {
     d.crafting = true; d.prog = 0
   }
   if (d.crafting) {
-    d.prog += dt * sim.boost
-    if (d.prog >= R.time) { d.crafting = false; d.obuf.push(R.out); d.done++; sim.stats.made++; emit(sim, { type: 'crafted', node: d, item: R.out }) }
+    d.prog += dt * b
+    if (d.prog >= R.time) {
+      d.crafting = false; d.obuf.push(R.out); d.done++; sim.stats.made++
+      if (d.kind === 'decL') rollPsiDrops(sim, 1, d.x, d.z, d.cursed ? PSI.infuseDropMult : 1)
+      else if (d.kind === 'press') rollPsiDrops(sim, 4, d.x, d.z, d.cursed ? PSI.infuseDropMult : 1)
+      emit(sim, { type: 'crafted', node: d, item: R.out })
+    }
   }
   const busy = d.crafting
   d.util += ((busy ? 1 : 0) - d.util) * Math.min(1, dt / 12)
@@ -650,7 +768,8 @@ function planStops(sim, d) {
 
 function stepCarrier(sim, d, dt) {
   const v = d.v; const S = SPEC[d.kind]
-  const speed = S.speed * sim.boost
+  const b = devBoost(sim, d)
+  const speed = S.speed * b * (d.cursed ? PSI.infuseCarrierSpd : 1)
   const busy = v.state !== 'idle'
   d.util += ((busy ? 1 : 0) - d.util) * Math.min(1, dt / 12)
   v.actT -= dt
@@ -691,7 +810,7 @@ function stepCarrier(sim, d, dt) {
       if (!room(T, t)) { d.reason = 'queueFull'; break }
       stop.items.shift(); v.cargo.splice(v.cargo.indexOf(t), 1)
       push(T, t)
-      v.actT = (d.kind === 'carrier' ? 0.12 : 0.05) / sim.boost
+      v.actT = (d.kind === 'carrier' ? 0.12 : 0.05) / b
       emit(sim, { type: 'give', fx: v.x, fz: v.z, fy: S.fly ? 2.2 : 0.9, node: T, item: t })
       break
     }
@@ -755,7 +874,8 @@ function freeFor(T, t) {
 
 function stepDrone(sim, d, dt) {
   const v = d.v; const S = SPEC.drone
-  const speed = S.speed * sim.boost
+  const b = devBoost(sim, d)
+  const speed = S.speed * b
   const busy = v.state !== 'idle'
   d.util += ((busy ? 1 : 0) - d.util) * Math.min(1, dt / 12)
   v.actT -= dt
@@ -772,7 +892,7 @@ function stepDrone(sim, d, dt) {
     const job = findJob(sim, d, v.x, v.z)
     if (!job) return false
     const T = sim.byId.get(job.dst)
-    job.res = Math.min(S.vcap, freeFor(T, job.type) || 1)
+    job.res = Math.min(devVcap(d), freeFor(T, job.type) || 1)
     reserve(T, job.type, job.res)
     v.job = job; v.state = 'toSrc'
     emit(sim, { type: 'depart', carrier: d })
@@ -800,7 +920,7 @@ function stepDrone(sim, d, dt) {
       const k = list.indexOf(v.job.type)
       if (src && T && k >= 0 && v.cargo.length < v.job.res) {
         const t = v.job.obuf ? list.splice(k, 1)[0] : takeAt(src, k)
-        v.cargo.push(t); v.actT = S.load / sim.boost
+        v.cargo.push(t); v.actT = S.load / b
         emit(sim, { type: 'droneLoad', drone: d, node: src, item: t })
         break
       }
@@ -827,7 +947,7 @@ function stepDrone(sim, d, dt) {
       if (T && t != null && takes(T, t) && (v.job.res > 0 || room(T, t))) {
         if (v.job.res > 0) { unreserve(T, t, 1); v.job.res-- }
         if (room(T, t)) {
-          v.cargo.shift(); push(T, t); v.actT = S.load / sim.boost
+          v.cargo.shift(); push(T, t); v.actT = S.load / b
           emit(sim, { type: 'give', fx: v.x, fz: v.z, fy: 2.2, node: T, item: t })
           break
         }
@@ -857,7 +977,7 @@ function stepDrone(sim, d, dt) {
 function stepExtractor(sim, d, dt) {
   const S = SPEC.extractor
   const H = sim.byId.get(d.src)
-  d.t -= dt * sim.boost
+  d.t -= dt * devBoost(sim, d)
   let moved = false
   if (H && d.buf.length < S.cap && d.t <= 0) {
     const k = H.buf.findIndex((t) => MAT[t] === 3)
@@ -871,29 +991,46 @@ function stepExtractor(sim, d, dt) {
 // ---------------------------------------------------------------- belts
 
 function stepBelt(sim, d, dt) {
-  const B = SPEC.belt
+  const B = SPEC[d.kind]
   const T = sim.byId.get(d.to)
-  const sp = B.speed * sim.boost
+  const sp = B.speed * devBoost(sim, d)
+  const stepDist = sp * dt
   const items = d.items   // front of the belt first
   let moved = false
   for (let i = 0; i < items.length; i++) {
     const it = items[i]
     const lim = i === 0 ? d.len : items[i - 1].d - B.gap
-    const nd = Math.min(it.d + sp * dt, lim)
+    const nd = Math.min(it.d + stepDist, lim)
     if (nd > it.d + 1e-5) { it.d = nd; moved = true }
   }
   let blocked = false
-  if (items.length && items[0].d >= d.len - 1e-3) {
+  let safety = 0
+  while (items.length && items[0].d >= d.len - 1e-3 && safety++ < 16) {
     const t = items[0].t
-    if (T && !takes(T, t)) { items.shift(); spill(sim, t, d.x2, d.z2); moved = true } else if (T && room(T, t)) { items.shift(); push(T, t); moved = true; emit(sim, { type: 'beltOut', node: T, item: t }) } else blocked = true
+    if (T && !takes(T, t)) { items.shift(); spill(sim, t, d.x2, d.z2); moved = true }
+    else if (T && room(T, t)) { items.shift(); push(T, t); moved = true; emit(sim, { type: 'beltOut', node: T, item: t }) }
+    else { blocked = true; break }
+    // advance remaining items slightly if we have high speed (> gap per tick)
+    if (stepDist > B.gap) {
+      for (let i = 0; i < items.length; i++) {
+        const lim = i === 0 ? d.len : items[i - 1].d - B.gap
+        items[i].d = Math.min(items[i].d + B.gap, lim)
+      }
+    }
   }
-  if (T && (!items.length || items[items.length - 1].d >= B.gap)) {
+  const maxPull = Math.max(1, Math.min(8, Math.ceil(stepDist / B.gap)))
+  for (let p = 0; p < maxPull; p++) {
+    if (!T) break
+    const tail = items.length ? items[items.length - 1].d : d.len
+    if (items.length && tail < B.gap) break
     let t = -1
     if (d.from) {
       const H = sim.byId.get(d.from)
       if (H) { const k = H.buf.findIndex((x) => takes(d, x) && !(H.kind === 'hopper' && MAT[x] === 3)); if (k >= 0) t = takeAt(H, k) }
     } else if (d.buf.length) t = takeAt(d, 0)
-    if (t >= 0) { items.push({ t, d: 0 }); moved = true }
+    if (t < 0) break
+    const pos = p === 0 ? 0 : Math.max(0, Math.min(stepDist - p * B.gap, tail - B.gap))
+    items.push({ t, d: pos }); moved = true
   }
   d.util += ((moved ? 1 : 0) - d.util) * Math.min(1, dt / 12)
   d.reason = !T ? 'noTarget' : moved ? 'working' : blocked ? 'queueFull' : 'idle'
@@ -904,7 +1041,7 @@ function stepBelt(sim, d, dt) {
 
 function stepCannon(sim, d, dt) {
   const C = SPEC[d.kind]
-  d.cool -= dt * sim.boost
+  d.cool -= dt * devBoost(sim, d)
   for (let i = d.shots.length - 1; i >= 0; i--) {
     const s = d.shots[i]
     s.t -= dt
@@ -946,7 +1083,7 @@ function stepCannon(sim, d, dt) {
 function stepCrane(sim, d, dt) {
   const C = SPEC[d.kind]
   const T = sim.byId.get(d.to)
-  const k = sim.boost
+  const k = devBoost(sim, d)
   d.t -= dt * k
   const working = d.st !== 'idle'
   d.util += ((working ? 1 : 0) - d.util) * Math.min(1, dt / 12)
@@ -959,8 +1096,9 @@ function stepCrane(sim, d, dt) {
       d.scanT -= dt
       if (d.scanT > 0) break
       d.scanT = 0.5
-      const M = craneMountain(sim, d.x, d.z, mask, C.reach)
-      if (!M) { d.reason = craneMountain(sim, d.x, d.z, ALL, C.reach) ? 'noItems' : 'noReach'; d.m = -1; break }
+      const reach = devReach(d)
+      const M = craneMountain(sim, d.x, d.z, mask, reach)
+      if (!M) { d.reason = craneMountain(sim, d.x, d.z, ALL, reach) ? 'noItems' : 'noReach'; d.m = -1; break }
       d.m = M.i; d.st = 'grab'; d.t = 0.45; d.reason = 'sucking'
       d.dir = Math.atan2(M.x - d.x, M.z - d.z)
       break
@@ -976,7 +1114,7 @@ function stepCrane(sim, d, dt) {
           if (!it) break
           d.hold.push(it.type)
           sim.stats.picked++
-          emit(sim, { type: 'pick', m: M.i, idx: it.idx, item: it.type, by: d, crane: true })
+          emit(sim, { type: 'pick', m: M.i, idx: it.idx, item: it.type, by: d, crane: true, gone: it.gone })
           if (it.type === TREASURE) { sim.treasure = 'transit'; sim.treasureT = 0; emit(sim, { type: 'vacTreasure', vac: d }) }
         }
         afterRemoval(sim, M)
@@ -1036,6 +1174,7 @@ function retarget(sim, v, mask) {
 
 function stepVac(sim, v, dt) {
   const S = SPEC[v.kind]
+  const b = devBoost(sim, v)
   const T = sim.byId.get(v.to)
   const mask = maskFor(sim, v)
   const M = sim.mountains[v.m]
@@ -1062,7 +1201,7 @@ function stepVac(sim, v, dt) {
       const d = hyp(dx, dz) || 1
       const rr = M.curR + 0.9
       if (d <= rr + 0.3) { v.st = 'suck'; v.actT = 0.2; break }
-      steerTo(sim, v, M.x + (dx / d) * rr, M.z + (dz / d) * rr, S.speed * sim.boost, dt, M.i)
+      steerTo(sim, v, M.x + (dx / d) * rr, M.z + (dz / d) * rr, S.speed * b, dt, M.i)
       break
     }
     case 'suck': {
@@ -1073,8 +1212,8 @@ function stepVac(sim, v, dt) {
         if (!it) { v.st = v.cargo.length ? 'toT' : 'idle'; v.idleT = 0.5; break }
         v.cargo.push(it.type)
         sim.stats.picked++
-        v.actT = 1 / (S.rate * sim.boost)
-        emit(sim, { type: 'pick', m: M.i, idx: it.idx, item: it.type, by: v })
+        v.actT = 1 / (S.rate * b)
+        emit(sim, { type: 'pick', m: M.i, idx: it.idx, item: it.type, by: v, gone: it.gone })
         if (it.type === TREASURE) { sim.treasure = 'transit'; sim.treasureT = 0; emit(sim, { type: 'vacTreasure', vac: v }) }
         // creep toward the shrinking pile
         const dx = v.x - M.x; const dz = v.z - M.z; const d = hyp(dx, dz) || 1; const rr = M.curR + 0.9
@@ -1086,7 +1225,7 @@ function stepVac(sim, v, dt) {
     case 'toT': {
       v.reason = 'moving'
       const a = v.id * 1.9
-      if (steerTo(sim, v, T.ix + Math.cos(a) * 1.3, T.iz + Math.sin(a) * 1.3, S.speed * sim.boost, dt)) { v.st = 'drop'; v.actT = 0.1 }
+      if (steerTo(sim, v, T.ix + Math.cos(a) * 1.3, T.iz + Math.sin(a) * 1.3, S.speed * b, dt)) { v.st = 'drop'; v.actT = 0.1 }
       break
     }
     case 'drop': {
@@ -1098,7 +1237,7 @@ function stepVac(sim, v, dt) {
       if (!takes(T, t)) { v.cargo.shift(); spill(sim, t, v.x, v.z); break }
       if (!room(T, t)) { v.reason = 'queueFull'; break }
       v.cargo.shift(); push(T, t)
-      v.actT = (v.kind === 'omniVac' ? 0.04 : 0.1) / sim.boost
+      v.actT = (v.kind === 'omniVac' ? 0.04 : 0.1) / b
       emit(sim, { type: 'give', fx: v.x, fz: v.z, fy: 0.5, node: T, item: t })
       break
     }
@@ -1117,20 +1256,28 @@ function stepBlasts(sim, dt) {
     sim.blasts.splice(i, 1)
     const M = sim.mountains[b.m]
     const idxs = []
+    let removed = 0
     if (M && M.remaining > 0) {
       const want = Math.atan2(b.z - M.z, b.x - M.x)
       const cand = []
-      for (let j = 0; j < M.n; j++) {
+      for (let j = 0; j < M.vn; j++) {
         if (!M.alive[j]) continue
         let da = Math.abs(M.ang[j] - want); if (da > Math.PI) da = 2 * Math.PI - da
         cand.push([da * 0.12 + M.jit[j], j])
       }
       cand.sort((p, q) => p[0] - q[0])
-      const k = Math.min(b.n || BLAST.n, cand.length)
-      for (let q = 0; q < k; q++) { const j = cand[q][1]; takeOff(M, j); idxs.push(j) }
-      sim.stats.blasted += k
+      const target = b.n || BLAST.n
+      for (let q = 0; q < cand.length && removed < target; q++) {
+        const j = cand[q][1]
+        while (M.stock[j] > 0 && removed < target) {
+          const gone = takeOff(M, j)
+          removed++
+          if (gone) idxs.push(j)
+        }
+      }
+      sim.stats.blasted += removed
     }
-    emit(sim, { type: 'blast', m: b.m, idxs, x: b.x, z: b.z, molotov: !!b.molotov })
+    emit(sim, { type: 'blast', m: b.m, idxs, n: removed, x: b.x, z: b.z, molotov: !!b.molotov })
     if (M) afterRemoval(sim, M)
   }
 }
@@ -1144,7 +1291,7 @@ function collide(sim, e, radius) {
     const dx = e.x - M.x; const dz = e.z - M.z; const d = hyp(dx, dz)
     if (d < rr && d > 0.001) { e.x = M.x + (dx / d) * rr; e.z = M.z + (dz / d) * rr }
   }
-  for (const c of FIXED) {
+  for (const c of fixedOf(sim)) {
     if (c.soft) continue
     const rr = c.r + radius
     const dx = e.x - c.x; const dz = e.z - c.z; const d = hyp(dx, dz)
@@ -1190,6 +1337,99 @@ export function throwMolotov(sim) {
 
 export function bagCap(sim) { return sim.pack2 ? PLAYER.packCap : sim.vacuum ? PLAYER.vacCap : PLAYER.handCap }
 
+function bestPsiTarget(sim, type, x, z) {
+  let best = null; let bs = 1e9
+  const m = MAT[type]
+  for (const p of sim.devs) {
+    if (!((p.proc && !p.goods && !p.dispose) || p.kind === 'decL')) continue
+    if (!p.acc[m] || !room(p, type)) continue
+    const tier = p.kind === 'furnace' ? 0 : p.kind === 'dealer' ? 2 : 1
+    const load = (p.buf.length + p.inc) / p.cap
+    const s = tier * 1000 + load * 200 + hyp(p.ix - x, p.iz - z)
+    if (s < bs) { bs = s; best = p }
+  }
+  return best
+}
+
+function psiAcceptMask(sim) {
+  const mask = [0, 0, 0, 0]
+  for (const p of sim.devs) {
+    if (!((p.proc && !p.goods && !p.dispose) || p.kind === 'decL')) continue
+    if (p.buf.length + p.inc >= p.cap) continue
+    for (let m = 0; m < NM; m++) {
+      if (!p.acc[m]) continue
+      if (m === 3 && !sim.psi.overdrive && p.kind !== 'decL') continue
+      if (p.kind === 'decL' && p.cnt[3] + p.incC[3] >= machLimit(p, 3)) continue
+      mask[m] = 1
+    }
+  }
+  return mask
+}
+
+/** Psychokinesis step. Returns true if manual psychokinesis consumed Space this frame. */
+function stepPsi(sim, input, dt) {
+  const psi = sim.psi
+  if (!psi.unlocked) { psi.active = false; psi.beamM = -1; return false }
+  const P = sim.player
+  const maxE = psiMaxEnergy(sim)
+  const reach = psiReach(sim)
+  let nearM = null; let bd = 1e9
+  for (const M of sim.mountains) {
+    if (!M.unlocked || mountainEmpty(M)) continue
+    const d = hyp(P.x - M.x, P.z - M.z) - M.curR
+    if (d <= reach && d < bd) { bd = d; nearM = M }
+  }
+  if (!psi.auto) {
+    // Once drained, stays on cooldown until Curse Energy fully refills to MAX
+    if (psi.exhausted && psi.energy >= maxE - 1e-4) { psi.energy = maxE; psi.exhausted = false }
+  }
+  const wants = psi.auto
+    ? !!nearM
+    : !!nearM && (input.action || input.actionPressed) && psi.energy > 0 && !psi.exhausted
+
+  if (!wants) {
+    psi.active = false; psi.beamM = -1; psi.acc = 0
+    psi.energy = Math.min(maxE, psi.energy + psiRegen(sim) * dt)
+    if (psi.exhausted && psi.energy >= maxE - 1e-4) { psi.energy = maxE; psi.exhausted = false }
+    return false
+  }
+
+  psi.active = true
+  psi.beamM = nearM.i
+  if (psi.auto) {
+    psi.energy = maxE
+  } else {
+    psi.energy -= dt
+    if (psi.energy <= 0) { psi.energy = 0; psi.exhausted = true }
+  }
+
+  psi.acc = Math.min(8, (psi.acc || 0) + psiRate(sim) * dt)
+  while (psi.acc >= 1 && !mountainEmpty(nearM)) {
+    const mask = psiAcceptMask(sim)
+    if (!mask[0] && !mask[1] && !mask[2] && !mask[3]) { psi.acc = 1; break }
+    const it = pickItem(nearM, mask, P.x, P.z, 0.35)
+    if (!it) { psi.acc = 0; break }
+    psi.acc -= 1
+    sim.stats.picked++
+    if (!psi.auto) P.dir = Math.atan2(nearM.x - P.x, nearM.z - P.z)
+    if (it.type === TREASURE) {
+      emit(sim, { type: 'pick', m: nearM.i, idx: it.idx, item: it.type, by: P, player: true, gone: true })
+      foundTreasure(sim, 'self')
+      afterRemoval(sim, nearM)
+      break
+    }
+    const T = bestPsiTarget(sim, it.type, P.x, P.z)
+    if (T) {
+      push(T, it.type)
+      emit(sim, { type: 'psiPick', m: nearM.i, idx: it.idx, item: it.type, node: T, gone: it.gone })
+    } else {
+      spill(sim, it.type, nearM.x, nearM.z)
+    }
+    afterRemoval(sim, nearM)
+  }
+  return !psi.auto
+}
+
 /** input: { mx, mz (-1..1 world axes), action (held), actionPressed (this frame) } */
 function stepPlayer(sim, input, dt) {
   const P = sim.player
@@ -1219,12 +1459,15 @@ function stepPlayer(sim, input, dt) {
   }
   P.nearNode = (node || any) ? (node || any).id : 0
 
+  // psychokinesis (if manual mode is active, it consumes Space until Curse Energy runs out, then falls back to normal picking)
+  const psiUsedAction = stepPsi(sim, input, dt)
+
   // picking
   P.pickT -= dt
   P.sucking = false
   const cap = bagCap(sim)
   const pmask = [1, 1, 1, 0]   // oil cannot be carried by hand: only machines handle it
-  if (P.near >= 0 && (input.action || input.actionPressed)) {
+  if (!psiUsedAction && P.near >= 0 && (input.action || input.actionPressed)) {
     const M = sim.mountains[P.near]
     if (sim.vacuum) P.sucking = true
     const ready = sim.vacuum ? P.pickT <= 0 : (input.actionPressed && P.pickT <= PLAYER.handHold - PLAYER.handInterval) || P.pickT <= 0
@@ -1238,7 +1481,7 @@ function stepPlayer(sim, input, dt) {
           sim.stats.picked++
           P.pickT = sim.vacuum ? 1 / PLAYER.vacRate : PLAYER.handHold
           P.dir = Math.atan2(M.x - P.x, M.z - P.z)
-          emit(sim, { type: 'pick', m: M.i, idx: it.idx, item: it.type, by: P, player: true })
+          emit(sim, { type: 'pick', m: M.i, idx: it.idx, item: it.type, by: P, player: true, gone: it.gone })
           if (it.type === TREASURE) foundTreasure(sim, 'self')
           else sim.bag.push(it.type)
           afterRemoval(sim, M)
@@ -1286,15 +1529,18 @@ function stepCourier(sim, dt) {
 
 // ---------------------------------------------------------------- the world
 
-export function createSim(save) {
+export function createSim(save, opts = {}) {
+  const loop = Math.max(1, (save && save.loop) || opts.loop || 1)
   const sim = {
     t: 0,
+    loop,
     mats: new Array(NS).fill(0),
     stage: 1,   // 1 first mountain only, 2 the next three, 3 everything
     bag: [],
     vacuum: false, boots: false, boots2: false, pack2: false, turbo: 0, boost: 1, blastN: 0,
+    psi: { unlocked: false, energy: 0, exhausted: false, omoi: 0, ai: 0, lvDur: 0, lvPow: 0, lvRng: 0, infuse: false, overdrive: false, auto: false, pityAi: 0, active: false, beamM: -1, acc: 0 },
     player: { x: SPAWN.x, z: SPAWN.z, dir: Math.PI, moving: false, sucking: false, pickT: 0, giveT: 0, near: -1, nearNode: 0 },
-    mountains: MOUNTAINS.map(makeMountain),
+    mountains: MOUNTAINS.map((def, i) => makeMountain(def, i, loop)),
     devs: [], byId: new Map(), blasts: [],
     courier: { active: false, dealer: 0, x: 0, z: 0, state: 'idle' },
     treasure: 'buried', // buried | transit | courier | found
@@ -1345,7 +1591,9 @@ export function step(sim, input, dt) {
 
 export function totalRemaining(sim) { return sim.mountains.reduce((a, M) => a + M.remaining, 0) }
 export function totalItems(sim) { return sim.mountains.reduce((a, M) => a + M.n, 0) }
+export function displayCount(sim, actual) { return actual * dispPerActual(sim.loop) }
 export function nearButton(sim) { return hyp(sim.player.x - BUTTON_POS.x, sim.player.z - BUTTON_POS.z) < 2.6 }
+export function nearMystic(sim) { return sim.loop >= 2 && hyp(sim.player.x - MYSTIC_POS.hx, sim.player.z - MYSTIC_POS.hz) < 3.4 }
 
 // ---------------------------------------------------------------- save / load
 
@@ -1376,15 +1624,28 @@ export function toSave(sim) {
     if (isBelt(d)) { o.x = d.x; o.z = d.z; o.x2 = d.x2; o.z2 = d.z2 }
     if (d.mobile) o.m = d.m
     if (d.mach) o.r = d.recipe
+    if (d.cursed) o.cu = 1
     devs.push(o)
   }
+  const P = sim.psi
   return {
-    v: 4, t: Math.round(sim.t), mats, bag: sim.bag.slice(), vac: sim.vacuum ? 1 : 0, bt: sim.boots ? 1 : 0, bt2: sim.boots2 ? 1 : 0, pk2: sim.pack2 ? 1 : 0, tb: sim.turbo, bl: sim.blastN,
+    v: 5, loop: sim.loop, t: Math.round(sim.t), mats, bag: sim.bag.slice(), vac: sim.vacuum ? 1 : 0, bt: sim.boots ? 1 : 0, bt2: sim.boots2 ? 1 : 0, pk2: sim.pack2 ? 1 : 0, tb: sim.turbo, bl: sim.blastN,
+    psi: { u: P.unlocked ? 1 : 0, e: r1(P.energy), o: P.omoi, a: P.ai, d: P.lvDur, p: P.lvPow, r: P.lvRng, inf: P.infuse ? 1 : 0, ov: P.overdrive ? 1 : 0, au: P.auto ? 1 : 0, pit: P.pityAi },
     devs,
     ms: sim.mountains.map((M) => {
-      const bits = new Uint8Array(Math.ceil(M.n / 8))
-      for (let j = 0; j < M.n; j++) if (M.alive[j]) bits[j >> 3] |= 1 << (j & 7)
-      return { u: M.unlocked ? 1 : 0, c: M.cleared ? 1 : 0, a: bytesToB64(bits) }
+      if (M.mult === 1) {
+        const bits = new Uint8Array(Math.ceil(M.vn / 8))
+        for (let j = 0; j < M.vn; j++) if (M.alive[j]) bits[j >> 3] |= 1 << (j & 7)
+        return { u: M.unlocked ? 1 : 0, c: M.cleared ? 1 : 0, a: bytesToB64(bits) }
+      }
+      if (M.mult <= 255) {
+        const u8 = new Uint8Array(M.vn)
+        for (let j = 0; j < M.vn; j++) u8[j] = M.stock[j]
+        return { u: M.unlocked ? 1 : 0, c: M.cleared ? 1 : 0, s1: bytesToB64(u8) }
+      }
+      const u8 = new Uint8Array(M.vn * 2)
+      for (let j = 0; j < M.vn; j++) { u8[j * 2] = M.stock[j] & 255; u8[j * 2 + 1] = (M.stock[j] >> 8) & 255 }
+      return { u: M.unlocked ? 1 : 0, c: M.cleared ? 1 : 0, s2: bytesToB64(u8) }
     }),
     tr: sim.treasure === 'found' ? 'found' : transitTreasure ? 'transit' : 'buried',
     st: { ...sim.stats, rate: 0 },
@@ -1399,6 +1660,14 @@ function applySave(sim, s) {
   sim.vacuum = !!s.vac; sim.boots = !!s.bt; sim.boots2 = !!s.bt2; sim.pack2 = !!s.pk2
   sim.turbo = Math.min(5, Math.max(0, s.tb | 0))
   sim.blastN = Math.max(0, s.bl | 0)
+  if (s.psi) {
+    const q = s.psi
+    Object.assign(sim.psi, {
+      unlocked: !!q.u, energy: Math.max(0, q.e || 0), omoi: Math.max(0, q.o | 0), ai: Math.max(0, q.a | 0),
+      lvDur: Math.max(0, q.d | 0), lvPow: Math.max(0, q.p | 0), lvRng: Math.max(0, q.r | 0),
+      infuse: !!q.inf, overdrive: !!q.ov, auto: !!q.au, pityAi: Math.max(0, q.pit | 0),
+    })
+  }
   const made = []
   ;(s.devs || []).forEach((o, i) => {
     if (!o) { made.push(sim.devs[i] || null); return }
@@ -1409,6 +1678,7 @@ function applySave(sim, s) {
     d.paid = Array.from({ length: NS }, (_, k) => (Array.isArray(o.p) ? o.p[k] || 0 : 0))
     if (d.mach) d.recipe = Math.min(o.r | 0, recipesOf(d.kind).length - 1)
     if (d.mobile) d.m = o.m ?? -1
+    if (o.cu) { d.cursed = true; if (d.kind === 'drone' || isHopper(d)) d.cap = SPEC[d.kind].cap * PSI.infuseDroneCapMult }
     made.push(d)
   })
   ;(s.devs || []).forEach((o, i) => {
@@ -1423,12 +1693,28 @@ function applySave(sim, s) {
     if (!M) return
     M.unlocked = !!ms.u || i === 0
     M.cleared = !!ms.c
-    const bits = b64ToBytes(ms.a)
     M.remaining = 0; M.remBy = [0, 0, 0, 0]
-    for (let j = 0; j < M.n; j++) {
-      const a = (bits[j >> 3] >> (j & 7)) & 1
-      M.alive[j] = a
-      if (a) { M.remaining++; M.remBy[MAT[M.types[j]]]++ }
+    if (ms.s2) {
+      const u8 = b64ToBytes(ms.s2)
+      for (let j = 0; j < M.vn; j++) {
+        const st = u8[j * 2] | (u8[j * 2 + 1] << 8)
+        M.stock[j] = st; M.alive[j] = st > 0 ? 1 : 0
+        if (st > 0) { M.remaining += st; M.remBy[MAT[M.types[j]]] += st }
+      }
+    } else if (ms.s1) {
+      const u8 = b64ToBytes(ms.s1)
+      for (let j = 0; j < M.vn; j++) {
+        const st = u8[j]
+        M.stock[j] = st; M.alive[j] = st > 0 ? 1 : 0
+        if (st > 0) { M.remaining += st; M.remBy[MAT[M.types[j]]] += st }
+      }
+    } else if (ms.a) {
+      const bits = b64ToBytes(ms.a)
+      for (let j = 0; j < M.vn; j++) {
+        const a = (bits[j >> 3] >> (j & 7)) & 1
+        M.alive[j] = a; M.stock[j] = a ? M.mult : 0
+        if (a) { M.remaining += M.mult; M.remBy[MAT[M.types[j]]] += M.mult }
+      }
     }
     M.removed = M.n - M.remaining
   })

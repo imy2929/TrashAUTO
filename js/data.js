@@ -46,6 +46,21 @@ export const recipesOf = (kind) => (kind === 'press' ? PRESS_RECIPES : kind === 
 export const isCrane = (d) => d.kind === 'crane' || d.kind === 'bigCrane'
 export const isCannon = (d) => d.kind === 'cannon' || d.kind === 'longCannon'
 export const isHopper = (d) => d.kind === 'hopper' || d.kind === 'hopper2'
+export const isBeltId = (id) => id === 'belt' || id === 'belt2'
+export const isBelt = (d) => isBeltId(d.kind)
+
+/** Thought (想い) cost to curse-infuse a machine: belts/hoppers = 1, movers/processors = 6, cranes/launchers/vacs = 12. */
+export function infuseCostOf(d) {
+  const k = typeof d === 'string' ? d : d.kind
+  if (k === 'belt' || k === 'belt2' || k === 'hopper' || k === 'hopper2' || k === 'extractor') return 1
+  if (k === 'crane' || k === 'bigCrane' || k === 'cannon' || k === 'longCannon' || k === 'robovac' || k === 'omniVac') return 12
+  return 6
+}
+
+/** Loop scaling: display is 100^(loop-1)x, actual item count is 10^(loop-1)x. */
+export const actualMult = (loop = 1) => Math.pow(10, Math.max(0, (loop | 0) - 1))
+export const displayMult = (loop = 1) => Math.pow(100, Math.max(0, (loop | 0) - 1))
+export const dispPerActual = (loop = 1) => Math.pow(10, Math.max(0, (loop | 0) - 1))
 
 /** The colour that stands for a device (links, rings, labels). */
 export function devColor(d) {
@@ -82,6 +97,7 @@ export const STALL_X = [-10, 0, 10]
 // Dealers: stall body (x, z), hand-over point (ix, iz), where the dealer stands (hx, hz).
 // The hand-over point is beside the stall, so it can be reached from the mountains (north) and from the factory floor (south).
 export const DEALERS = STALL_X.map((x, m) => ({ mat: m, x: x - 0.5, z: -14.6, ix: x + 3.5, iz: -13.6, hx: x + 2.1, hz: -12.7 }))
+export const MYSTIC_POS = { x: -20.5, z: -14.6, hx: -18.2, hz: -12.7 }   // mysterious old man's shop (Loop 2+)
 export const FLOOR = { x0: -30, x1: 30, z0: -6.5, z1: 16 }   // factory floor: decomposers, furnaces and the whole production line go here
 export const WORKBENCH = { x: 27.5, z: -11.5 }
 export const BUTTON_POS = { x: 19.5, z: -12.5 }
@@ -107,6 +123,7 @@ export const SPEC = {
   autoCarrier: { mover: 1, vcap: 30, speed: 8.5, cap: 60, zone: 2.1, r: 2.1 },
   drone: { mover: 1, fly: 1, vcap: 24, speed: 20, load: 0.025, cap: 48, zone: 1.7, r: 1.6 },   // owner: twice a crane (~370 items/min over 20 m)
   belt: { speed: 0.875, gap: 0.75, min: 3, max: 45, cap: 4, zone: 1.5, r: 0 },
+  belt2: { speed: 8.75, gap: 0.75, min: 3, max: 45, cap: 16, zone: 1.5, r: 0 },   // 10x plain belt (~700 items/min), fastest transport in the game
   hopper: { cap: 60, zone: 2.0, r: 1.5, solid: 1.1, anchored: 1, clog: 12 },
   hopper2: { cap: 90, zone: 2.2, r: 1.7, solid: 1.2, anchored: 1 },
   cannon: { cap: 32, rate: 0.6, batch: 4, min: 8, max: 30, zone: 2.0, r: 1.7, solid: 1.2, anchored: 1 },
@@ -119,8 +136,35 @@ export const SPEC = {
 export const BLAST = { fuse: 3, n: 160, near: 3.5 }
 export const MOLOTOV = { n: 30, reach: 14, flight: 0.9 }
 export const BELT_COST = { base: 4, perM: 0.8 }
-export const CLEAR_BONUS = 0.08   // of the mountain's item count, in the three first materials
+export const BELT2_COST = { base: 14, perM: 2.5 }   // basic materials only
+export const CLEAR_BONUS = 0.08   // of the mountain's base item count, in the three first materials
 export const UNLOCK_AT = 0.05    // a mountain counts as cleared for opening the next ones when at most this share is left
+
+// Loop 2+ Curse Power (Psychokinesis) tuning: only uses 想い (omoi, ~10% drop) and 愛 (ai, ~0.1% drop, ~5 per mountain).
+export const PSI = {
+  omoiChance: 0.10,
+  aiChance: 0.001,
+  aiPity: 1200,          // soft pity for 愛 drops
+  clearAiBonus: 5,       // guaranteed 愛 bonus for clearing a mountain in Loop 2+
+  baseRate: 6.2,         // 2x crane (~372 items/min) right from the start
+  baseEnergy: 10,        // seconds of manual psychokinesis at lv 0
+  baseRegen: 1.25,       // half of original regen: ~8s full recharge to MAX
+  baseReach: 6,          // m from mountain rim
+  reachLevels: [6, 10, 18, 32, 56, 95, Infinity],   // accelerating reach; Lv 6 = unlimited range
+  infuseMult: 4,
+  infuseRangeMult: 1.5,  // cranes & cannons: 1.5x reach/range
+  infuseDroneCapMult: 2, // drones & hoppers: 2x capacity
+  infuseCarrierSpd: 1.5, // carriers: extra 1.5x speed on top of 4x
+  infuseDropMult: 1.2,   // processors/presses/refineries: 1.2x 想い & 愛 drop rate
+  upgrades: [
+    { id: 'dur', cur: 'omoi', max: 10, costs: [9, 15, 24, 36, 54, 78, 108, 150, 210, 285] },
+    { id: 'pow', cur: 'omoi', max: 10, costs: [12, 21, 33, 48, 72, 102, 144, 195, 270, 360] },
+    { id: 'rng', cur: 'omoi', max: 6, costs: [15, 30, 54, 90, 150, 240] },
+    { id: 'infuse', cur: 'ai', max: 1, costs: [2] },
+    { id: 'overdrive', cur: 'ai', max: 1, costs: [3] },
+    { id: 'auto', cur: 'ai', max: 1, costs: [5] },
+  ],
+}
 
 // Build menu, in the order the player meets them. cost = 8 stock slots (see NS), grow = price factor per copy.
 // place: 'spot' (one position), 'line' (two positions), 'mount' (next to a mountain), 'none' (no position).
@@ -140,7 +184,6 @@ export const BUILDS = [
   { id: 'cannon', max: 6, cost: C(100, 100, 90), grow: 1.3, place: 'spot', req: ['crane', 1] },
   { id: 'blast', max: 99, cost: C(80, 80, 80), grow: 1.35, place: 'mount', req: ['crane', 1] },
   { id: 'autoCarrier', max: 4, cost: C(130, 130, 130), grow: 1.4, place: 'spot', req: ['crane', 1] },
-  { id: 'drone', max: 8, cost: C(110, 90, 150), grow: 1.3, place: 'spot', req: ['cannon', 1] },
   // the production line: opens with the last mountains
   { id: 'decL', max: 10, cost: C(40, 50, 50), grow: 1.6, place: 'spot', stage: 3 },
   { id: 'disposer', max: 4, cost: C(50, 50, 40), grow: 1.3, place: 'spot', stage: 3, req: ['decL', 1] },
@@ -149,7 +192,9 @@ export const BUILDS = [
   { id: 'assembler', max: 8, cost: C(70, 90, 70), grow: 1.3, place: 'spot', stage: 3, req: ['press', 1] },
   { id: 'depot', max: 3, cost: C(40, 40, 40), grow: 1.6, place: 'spot', stage: 3, req: ['assembler', 1] },
   // made with gears and circuits
+  { id: 'drone', max: 8, cost: C(110, 90, 150, 0, 0, 2), grow: 1.3, place: 'spot', stage: 3, req: ['assembler', 1] },
   { id: 'hopper2', max: 4, cost: C(60, 60, 60, 0, 4, 3), grow: 1.3, place: 'spot', stage: 3, req: ['assembler', 1] },
+  { id: 'belt2', max: 24, cost: C(14, 14, 14), place: 'line', stage: 3, req: ['hopper2', 1] },
   { id: 'bigCrane', max: 6, cost: C(120, 120, 100, 0, 6, 0), grow: 1.3, place: 'spot', stage: 3, req: ['assembler', 1] },
   { id: 'longCannon', max: 4, cost: C(150, 150, 120, 0, 0, 6), grow: 1.35, place: 'spot', stage: 3, req: ['assembler', 1] },
   { id: 'boots2', max: 1, cost: C(80, 80, 80, 0, 6, 4), place: 'none', stage: 3, req: ['assembler', 1] },

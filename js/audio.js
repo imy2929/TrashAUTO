@@ -35,12 +35,74 @@ export function createAudio() {
     }))
   }
 
+  /** Synthesized mystic / fanfare effects (routed through sfxBus). */
+  function synth(name, volume = 1) {
+    if (ctx.state !== 'running') return
+    const now = ctx.currentTime
+    const note = (freq, t0, dur, type, amp, slideTo) => {
+      const osc = ctx.createOscillator()
+      const g = ctx.createGain()
+      osc.type = type
+      osc.frequency.setValueAtTime(freq, t0)
+      if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, t0 + dur)
+      g.gain.setValueAtTime(0.0001, t0)
+      g.gain.linearRampToValueAtTime(amp * volume, t0 + Math.min(0.025, dur * 0.25))
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur)
+      osc.connect(g).connect(sfxBus)
+      osc.start(t0)
+      osc.stop(t0 + dur + 0.03)
+    }
+    if (name === 'zelda') {
+      // Classic adventure item-get flourish: rising G4-A4-B4-C#5 -> triumphant D major chord shimmer
+      const step = 0.12
+      const run = [392.0, 440.0, 493.88, 554.37]
+      run.forEach((f, i) => {
+        note(f, now + i * step, step * 1.15, 'triangle', 0.34)
+        note(f * 2, now + i * step, step * 0.9, 'sine', 0.14)
+      })
+      const tChord = now + run.length * step
+      for (const [f, a] of [[587.33, 0.3], [739.99, 0.22], [880.0, 0.22], [1174.66, 0.16]]) {
+        note(f, tChord, 1.15, 'triangle', a)
+        note(f, tChord, 1.05, 'sine', a * 0.65)
+      }
+      // sparkle tail
+      ;[1479.98, 1760.0, 2349.32].forEach((f, i) => note(f, tChord + 0.08 + i * 0.06, 0.45, 'sine', 0.08))
+      return true
+    }
+    if (name === 'psi') {
+      const f = 320 + Math.random() * 140
+      note(f, now, 0.16, 'sine', 0.14, f * 1.6)
+      note(f * 1.5, now, 0.14, 'triangle', 0.07, f * 2.1)
+      return true
+    }
+    if (name === 'psiOmoi') {
+      note(659.25, now, 0.14, 'sine', 0.18)
+      note(987.77, now + 0.06, 0.22, 'sine', 0.16)
+      return true
+    }
+    if (name === 'psiAi') {
+      const chord = [523.25, 659.25, 783.99, 987.77, 1318.51]
+      chord.forEach((f, i) => note(f, now + i * 0.055, 0.65, 'triangle', 0.22))
+      return true
+    }
+    if (name === 'curse') {
+      ;[293.66, 440.0, 554.37, 880.0].forEach((f, i) => note(f, now + i * 0.045, 0.5, 'sawtooth', 0.09))
+      note(587.33, now + 0.15, 0.6, 'sine', 0.22)
+      return true
+    }
+    return false
+  }
+
   /** Plays an effect. minGap (s) stops machine-gun repeats of the same sound. */
   function sfx(name, volume = 1, minGap = 0.04, rate = 1) {
-    const buffer = buffers[name]
-    if (!buffer || ctx.state !== 'running') return
+    if (ctx.state !== 'running') return
     const now = ctx.currentTime
     if (last[name] && now - last[name] < minGap) return
+    const buffer = buffers[name]
+    if (!buffer) {
+      if (synth(name, volume)) last[name] = now
+      return
+    }
     last[name] = now
     const source = ctx.createBufferSource()
     source.buffer = buffer

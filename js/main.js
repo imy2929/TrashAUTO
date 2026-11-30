@@ -2,15 +2,63 @@
 import { messages } from './i18n.js'
 import {
   createSim, step, build, throwMolotov, buildCost, canPlace, canTarget, canAfford, setTo, setFilter, setMountain, setRecipe, moveDev, removeDev,
-  inletAt, isInlet, distToDev, toSave, nearButton, mountainEmpty, beltCost,
+  inletAt, isInlet, distToDev, toSave, nearButton, nearMystic, mountainEmpty, beltCost,
+  unlockPsi, buyPsiUpgrade, infuseDev, displayCount,
 } from './sim.js'
 import { createWorld } from './world.js'
 import { createUI } from './ui.js'
 import { createAudio } from './audio.js'
-import { BUILDS, SPEC, AUTO, isHopper } from './data.js'
+import { BUILDS, SPEC, AUTO, MYSTIC_POS, PSI, isHopper, isBelt, isBeltId } from './data.js'
 
 const $ = (s) => document.querySelector(s)
-const palcade = await Palcade.init({ startScreen: true })
+async function initPalcade() {
+  try {
+    if (window.Palcade) return await window.Palcade.init({ startScreen: true })
+  } catch (e) {
+    console.info('Running standalone outside Palcade:', e && e.message)
+  }
+  // Standalone local fallback (localStorage-backed) when opened outside the Palcade frame
+  const PFX = 'autoscavenger_'
+  const read = (k) => { try { const v = localStorage.getItem(PFX + k); return v ? JSON.parse(v) : null } catch { return null } }
+  const write = (k, v) => { try { localStorage.setItem(PFX + k, JSON.stringify(v)) } catch { /* ignore */ } }
+  const del = (k) => { try { localStorage.removeItem(PFX + k) } catch { /* ignore */ } }
+  return {
+    player: { id: 'local', name: 'Player' },
+    ready: async () => {},
+    world: { analytics: { logOnboardingFunnelStep: () => {} } },
+    i18n: {
+      create: async ({ messages: dict }) => {
+        let locale = (navigator.language || 'ja').toLowerCase().startsWith('en') ? 'en' : 'ja'
+        const listeners = []
+        return {
+          get locale() { return locale },
+          setLocale(l) { if (dict[l] && l !== locale) { locale = l; for (const fn of listeners) fn(l) } },
+          onChange(fn) { listeners.push(fn) },
+          t(key, vals) {
+            let s = (dict[locale] && dict[locale][key]) ?? (dict.ja && dict.ja[key]) ?? key
+            if (vals) for (const [k, v] of Object.entries(vals)) s = s.replaceAll('{' + k + '}', String(v))
+            return s
+          },
+        }
+      },
+    },
+    gameservice: {
+      start: async () => {},
+      finish: async () => {},
+      save: { get: async (k) => read(k), set: async (k, v) => write(k, v), remove: async (k) => del(k) },
+      scores: {
+        submit: async (val) => {
+          const list = read('scores') || []
+          list.push({ userId: 'local', name: 'You', best: val })
+          list.sort((a, b) => a.best - b.best)
+          write('scores', list.slice(0, 10))
+        },
+        top: async (n = 10) => (read('scores') || []).slice(0, n),
+      },
+    },
+  }
+}
+const palcade = await initPalcade()
 const text = await palcade.i18n.create({ messages })
 const { save, scores } = palcade.gameservice
 
@@ -23,11 +71,13 @@ let world = null
 let sim = createSim(null)
 let mode = 'loading'   // loading | title | story | flyover | play | pause | modal | ending | result
 let saved = null
+let clearedLoop = 0
 let ending = null
 let saveT = 20
 let tool = null        // { type: 'place', id, def, step, x1, z1, move } | { type: 'target', dev }
 let selected = null    // the device whose card is open
 let story = null
+let awake = null
 let fly = null
 const ptr = { cx: 0, cy: 0, live: false, t: 0 }
 let marks = null   // glowing spots: valid destinations while wiring
@@ -48,8 +98,25 @@ const ui = createUI(text, {
   pickTarget: (d) => startTarget(d),
   move: (d) => { ui.showDevice(null); selected = null; world.cam.focus = null; tool = { type: 'place', id: d.kind, def: { place: isBelt(d) ? 'line' : 'spot' }, step: 0, move: d }; ptr.live = false },
   remove: (d) => { const name = ui.devName(d); if (removeDev(sim, d)) { ui.toast('toast_removed', { name }); select(null) } },
+  setTab: (tab) => { ui.setBuildTab(tab, sim); audio.sfx('click', 1) },
+  buyPsi: (id) => {
+    if (buyPsiUpgrade(sim, id)) {
+      audio.sfx('curse', 0.85)
+      ui.toast('toast_psi_up', { name: text.t('psi_' + id) }, 'psi')
+      ui.state.psig = ''
+      saveT = Math.min(saveT, 1)
+    } else audio.sfx('error', 0.7)
+  },
+  infuse: (d) => {
+    if (infuseDev(sim, d)) {
+      ui.toast('toast_infuse', { name: ui.devName(d) }, 'psi')
+      ui.state.dsig = ''
+      saveT = Math.min(saveT, 1)
+    } else audio.sfx('error', 0.7)
+  },
   promptKey: () => {
     if (sim.phase === 'found' && nearButton(sim)) return { key: 'boom_prompt' }
+    if (!tool && nearMystic(sim)) return { key: 'mystic_prompt' }
     if (tool || selected || isTouch()) return null
     const d = nearDevice()
     return d ? { key: 'prompt_dev', values: { name: ui.devName(d) } } : null
@@ -107,8 +174,8 @@ function evalPlace() {
   let why = canPlace(sim, T.id, o, T.move)
   const len = o.x2 != null ? Math.hypot(o.x2 - o.x, o.z2 - o.z) : 0
   let cost = null
-  if (!T.move) cost = isBeltId(T.id) ? beltCost(Math.max(SPEC.belt.min, len)) : buildCost(sim, T.def)
-  else if (isBeltId(T.id) && o.x2 != null) cost = beltCost(len).map((c, m) => Math.max(0, c - T.move.paid[m]))
+  if (!T.move) cost = isBeltId(T.id) ? beltCost(Math.max(SPEC[T.id].min, len), T.id) : buildCost(sim, T.def)
+  else if (isBeltId(T.id) && o.x2 != null) cost = beltCost(len, T.id).map((c, m) => Math.max(0, c - T.move.paid[m]))
   if (!why && cost && !canAfford(sim, cost)) why = 'cost'
   return { o, why, cost, len }
 }
@@ -126,7 +193,12 @@ function updateTool() {
   if (tool.type === 'place') {
     if (tool.move && !sim.byId.has(tool.move.id)) { endTool(); return null }
     const { o, why, cost, len } = evalPlace()
-    world.setGhost({ id: tool.id, x: o.x, z: o.z, x2: o.x2, z2: o.z2, ok: !why, reach: !SPEC[tool.id] ? 0 : SPEC[tool.id].reach || (tool.id === 'cannon' ? SPEC.cannon.max : tool.id === 'extractor' ? SPEC.extractor.near : 0) })
+    const baseReach = !SPEC[tool.id] ? 0 : SPEC[tool.id].reach || (tool.id === 'cannon' ? SPEC.cannon.max : tool.id === 'extractor' ? SPEC.extractor.near : 0)
+    const rangeBoostable = tool.id === 'crane' || tool.id === 'bigCrane' || tool.id === 'cannon'
+    const movingCursed = !!(tool.move && tool.move.cursed)
+    const reach = rangeBoostable && movingCursed ? baseReach * PSI.infuseRangeMult : baseReach
+    const curseReach = rangeBoostable && !movingCursed && sim.psi && sim.psi.infuse ? baseReach * PSI.infuseRangeMult : 0
+    world.setGhost({ id: tool.id, x: o.x, z: o.z, x2: o.x2, z2: o.z2, ok: !why, reach, curseReach })
     const line = tool.def.place === 'line'
     const key = line ? (tool.step ? 'tool_line1' : 'tool_line0') : tool.move ? 'tool_move' : tool.def.place === 'mount' ? 'tool_mount' : SPEC[tool.id] && SPEC[tool.id].anchored ? 'tool_spotFixed' : isTouch() ? 'tool_spotTouch' : 'tool_spot'
     ui.setTool({ key, values: key === 'tool_line1' ? { len: Math.round(len) } : key === 'tool_move' ? { name: ui.devName(tool.move) } : undefined, why: why && !(line && tool.step === 1 && why === 'short' && len < 1) ? why : '', cost }, sim)
@@ -193,6 +265,7 @@ addEventListener('keydown', (e) => {
   if (e.repeat) return
   keys.add(e.code)
   if (mode === 'story') { if (ACTION_KEYS.includes(e.code)) nextStory(); else if (e.code === 'Escape') endStory(); return }
+  if (mode === 'awake') { if (ACTION_KEYS.includes(e.code)) nextAwake(); else if (e.code === 'Escape') endAwake(); return }
   if (mode === 'flyover') { if (ACTION_KEYS.includes(e.code) || e.code === 'Escape') endFlyover(); return }
   if (mode === 'play' && tool) {
     if (ACTION_KEYS.includes(e.code)) { confirmTool(); return }
@@ -201,6 +274,7 @@ addEventListener('keydown', (e) => {
   if (ACTION_KEYS.includes(e.code)) pressed = true
   if (mode === 'play' || mode === 'pause') {
     if (e.code === 'KeyB' && mode === 'play') { endTool(); ui.openPanel('build', undefined, sim); audio.sfx('click', 1) }
+    if (e.code === 'KeyN' && mode === 'play' && sim.psi && sim.psi.unlocked) { endTool(); ui.openPanel('psi', undefined, sim); audio.sfx('click', 1) }
     if (e.code === 'KeyV' && mode === 'play') { endTool(); ui.openPanel('manage', undefined, sim); audio.sfx('click', 1) }
     if (e.code === 'KeyR' && mode === 'play' && !tool) fireMolotov()
     if (e.code === 'KeyF' && mode === 'play' && !tool) { if (selected) select(null); else { const d = nearDevice(); if (d) select(d) } }
@@ -219,6 +293,10 @@ function canvasClick(e) {
   if (mode !== 'play') return true
   ptr.cx = e.clientX; ptr.cy = e.clientY
   if (tool) { ptr.live = true; confirmTool(); if (e.pointerType !== 'mouse') ptr.live = false; return true }
+  if (sim.loop >= 2) {
+    const g = world.groundAt(e.clientX, e.clientY, 1.0)
+    if (g && Math.hypot(g.x - MYSTIC_POS.hx, g.z - MYSTIC_POS.hz) < 2.2 && nearMystic(sim)) { talkMystic(); return true }
+  }
   const d = pickDevice(e.clientX, e.clientY)
   if (d) { select(d === selected ? null : d); return true }
   if (selected) { select(null); return true }
@@ -302,18 +380,23 @@ const click = (sel, fn) => $(sel).addEventListener('click', (e) => { audio.resum
 // a clicked button must not keep the focus, or Space would press it again
 document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('button'); if (b) b.blur() }, true)
 click('#btn-build', () => { endTool(); ui.openPanel('build', undefined, sim) })
+click('#btn-psi', () => { endTool(); ui.openPanel('psi', undefined, sim) })
 click('#btn-manage', () => { endTool(); ui.openPanel('manage', undefined, sim) })
 click('#btn-pause', () => togglePause())
 click('#btn-mute', () => toggleMute())
 click('#btn-resume', () => togglePause(false))
 click('#btn-save', () => saveNow(true))
 click('#btn-story', () => { ui.show('#pause', false); startStory(() => { mode = 'pause'; ui.show('#pause', true); ui.show('#hud', true) }) })
-click('#btn-restart', () => { ui.show('#confirm', true); confirmThen = () => { ui.show('#pause', false); beginGame(null) } })
+click('#btn-restart', () => { ui.show('#confirm', true); confirmThen = () => { ui.show('#pause', false); beginGame(null, sim.loop) } })
 click('#btn-no', () => ui.show('#confirm', false))
 click('#btn-yes', () => { ui.show('#confirm', false); const f = confirmThen; confirmThen = null; if (f) f() })
 click('#btn-treasure-ok', () => { ui.show('#treasure', false); mode = 'play'; audio.musicLevel(0.42) })
+click('#btn-awake-ok', () => nextAwake())
+click('#btn-awake-skip', () => endAwake())
+$('.card.awake').addEventListener('click', (e) => { if (mode === 'awake' && !e.target.closest('button')) { audio.resume(); nextAwake() } })
 click('#btn-skip', () => { if (ending && !ending.done) ending.skip = true })
-click('#btn-again', () => { ui.show('#result', false); beginGame(null) })
+click('#btn-again', () => { ui.show('#result', false); beginGame(null, 1) })
+click('#btn-next-loop', () => { ui.show('#result', false); beginGame(null, sim.loop + 1) })
 click('#btn-tool-cancel', () => cancelTool())
 click('#btn-fire', () => { if (mode === 'play' && !tool) fireMolotov() })
 click('#btn-intro-next', () => nextStory())
@@ -322,27 +405,72 @@ for (const b of document.querySelectorAll('[data-close]')) b.addEventListener('c
 for (const b of document.querySelectorAll('[data-lang]')) b.addEventListener('click', () => { audio.sfx('click', 1); text.setLocale(b.dataset.lang) })
 let confirmThen = null
 let starting = false
-click('#btn-start', () => { if (saved) { ui.show('#confirm', true); confirmThen = () => beginGame(null) } else beginGame(null) })
+const startWithConfirm = (loop) => { if (saved) { ui.show('#confirm', true); confirmThen = () => beginGame(null, loop) } else beginGame(null, loop) }
+click('#btn-start', () => startWithConfirm(1))
+click('#btn-loop2', () => startWithConfirm(2))
+click('#btn-loop3', () => startWithConfirm(3))
 click('#btn-continue', () => beginGame(saved))
 // the title music starts with the first touch of the page (browser audio rule)
 const unlock = () => { audio.resume().then(() => { if (mode === 'title') audio.music('bgm-title') }) }
 addEventListener('pointerdown', unlock, { once: true }); addEventListener('keydown', unlock, { once: true })
 
+function startAwake() {
+  mode = 'awake'
+  awake = { i: 0, fanfared: false }
+  endTool()
+  audio.setVacuum(false); audio.musicLevel(0.16)
+  ui.closePanels(); selected = null
+  ui.showAwake(0)
+}
+function nextAwake() {
+  if (!awake) return
+  awake.i++
+  if (awake.i >= 3) { endAwake(); return }
+  if (awake.i === 1 && !awake.fanfared) {
+    awake.fanfared = true
+    audio.sfx('zelda', 1, 0)
+    flash(0.55)
+    world.ring(sim.player.x, sim.player.z, 12, 1.1, '#ffd166')
+    world.sparkle(sim.player.x, 1.5, sim.player.z, '#ffd166', 45, 7)
+    world.sparkle(sim.player.x, 1.5, sim.player.z, '#d68cff', 45, 7)
+  } else audio.sfx('page', 1)
+  ui.showAwake(awake.i)
+}
+function endAwake() {
+  if (!awake) return
+  if (!awake.fanfared) audio.sfx('zelda', 0.9, 0)
+  awake = null
+  ui.showAwake(null)
+  mode = 'play'
+  audio.musicLevel(0.42)
+}
+
+function talkMystic() {
+  if (sim.loop < 2) return
+  if (!sim.psi.unlocked) {
+    unlockPsi(sim)
+    handleEvents()
+  } else {
+    ui.toast('toast_mystic_again', undefined, 'psi')
+    audio.sfx('notice', 0.7)
+  }
+}
+
 /** The Start action: tells Palcade play begins, then starts a new game (with the opening) or the saved one. */
-async function beginGame(data) {
+async function beginGame(data, loop = 1) {
   if (starting) return
   starting = true
   try {
     await audio.resume()
     await palcade.gameservice.start()
-    sim = createSim(data)
+    sim = createSim(data, { loop })
     if (!data) { saved = null; save.remove('save').catch(() => {}) }
     world.attach(sim)
     world.showVacpack(sim.vacuum)
-    ending = null; tool = null; selected = null; fly = null
+    ending = null; tool = null; selected = null; fly = null; awake = null
     world.setGhost(null)
-    ui.closePanels(); ui.setTool(null, sim); ui.caption(null)
-    for (const id of ['#title', '#result', '#pause', '#letterbox', '#credits', '#treasure', '#intro']) ui.show(id, false)
+    ui.closePanels(); ui.setTool(null, sim); ui.caption(null); ui.showAwake(null)
+    for (const id of ['#title', '#result', '#pause', '#letterbox', '#credits', '#treasure', '#awake', '#intro']) ui.show(id, false)
     ui.renderText()
     saveT = 20
     funnel(2, 'Started')
@@ -359,18 +487,20 @@ function enterPlay() {
 
 // ------------------------------------------------------------------ opening: story pages, then a fly-over of the yard
 const STORY_PAGES = 5
+function storyPages() { return sim.loop >= 2 ? 3 : STORY_PAGES }
 function startStory(then) {
   mode = 'story'
-  story = { i: 0, then }
+  const n = storyPages()
+  story = { i: 0, n, then }
   ui.show('#hud', false)
-  ui.showIntro(0, STORY_PAGES)
+  ui.showIntro(0, n, sim.loop)
   audio.musicLevel(0.3); audio.music('bgm-title')
 }
 function nextStory() {
   if (!story) return
   audio.sfx('page', 1)
   story.i++
-  if (story.i >= STORY_PAGES) endStory(); else ui.showIntro(story.i, STORY_PAGES)
+  if (story.i >= story.n) endStory(); else ui.showIntro(story.i, story.n, sim.loop)
 }
 function endStory() {
   if (!story) return
@@ -449,19 +579,24 @@ function handleEvents() {
         saveT = Math.min(saveT, 1)
         break
       }
-      case 'cleared': ui.toast('toast_cleared', { n: e.m + 1, bonus: e.bonus }, 'big'); break
-      case 'blast': flash(0.45); if (e.idxs.length) ui.toast('toast_blast', { n: e.idxs.length }, 'good'); break
+      case 'cleared': ui.toast(e.aiBonus ? 'toast_cleared_ai' : 'toast_cleared', { n: e.m + 1, bonus: e.bonus, ai: e.aiBonus || 0 }, e.aiBonus ? 'ai' : 'big'); break
+      case 'blast': flash(0.45); if (e.n || e.idxs.length) ui.toast('toast_blast', { n: displayCount(sim, e.n || e.idxs.length).toLocaleString() }, 'good'); break
       case 'clogged': ui.toast('st_clogged', undefined, 'big'); audio.sfx('error', 1); break
       case 'vacMove': if (vacToastT <= 0) { vacToastT = 6; ui.toast('toast_vacMove', { name: ui.devName(e.vac) }) } break
       case 'vacIdle': if (vacToastT <= 0) { vacToastT = 8; ui.toast('toast_vacIdle', { name: ui.devName(e.vac) }, 'bad') } break
       case 'jam': ui.toast('toast_jam', undefined, 'big'); break
       case 'courier': ui.toast('toast_courier', { name: text.t('name_dealer' + e.dealer) }, 'big'); break
+      case 'psiDrop': if (e.kind === 'ai') ui.toast('toast_psi_ai', undefined, 'ai'); break
+      case 'psiAwake':
+        startAwake()
+        saveNow()
+        break
       case 'treasure':
         mode = 'modal'
         endTool()
         audio.setVacuum(false); audio.musicLevel(0.12); audio.sfx('fanfare', 1)
         world.sparkle(sim.player.x, 1.5, sim.player.z, '#ffd166', 60, 7); world.ring(sim.player.x, sim.player.z, 9, 1.2)
-        ui.closePanels(); selected = null; ui.showTreasure(e.how, sim.courier.dealer)
+        ui.closePanels(); selected = null; ui.showTreasure(e.how, sim.courier.dealer, sim.loop)
         funnel(10, 'Treasure found')
         saveNow()
         break
@@ -486,7 +621,7 @@ function startEnding() {
   endTool(); selected = null
   ui.closePanels(); ui.show('#hud', false); ui.show('#letterbox', true); ui.creditLine('', ''); ui.show('#credits', true)   // the skip button is there from the first blast
   audio.setVacuum(false); audio.sfx('plunger', 1); audio.musicLevel(0.5); audio.music('ending', { loop: false })
-  const stats = { time: Math.round(sim.t), items: sim.stats.picked + sim.stats.blasted, machines: sim.stats.built }
+  const stats = { time: Math.round(sim.t), items: displayCount(sim, sim.stats.picked + sim.stats.blasted), machines: sim.stats.built }
   sim.phase = 'boom'
   world.cam.free = true; world.cam.rate = 0; world.cam.pos.set(0, 44, 34); world.cam.look.set(0, 4, -50)
   world.setTod(2)
@@ -495,7 +630,7 @@ function startEnding() {
 function flash(v) { const f = $('#flash'); f.style.transition = 'none'; f.style.opacity = String(v); void f.offsetWidth; f.style.transition = 'opacity .7s'; f.style.opacity = '0' }
 function blow(M) {
   if (mountainEmpty(M)) world.explosion(M.x, M.z, 4); else world.explodeMountain(M)
-  M.alive.fill(0); M.remaining = 0; M.remBy = [0, 0, 0]; M.treasureAlive = false; M.curR = 0
+  M.alive.fill(0); M.stock.fill(0); M.remaining = 0; M.remBy = [0, 0, 0, 0]; M.treasureAlive = false; M.curR = 0
 }
 function updateEnding(dt) {
   const E = ending
@@ -555,13 +690,16 @@ async function finishEnding() {
   mode = 'result'
   funnel(11, 'Ending watched')
   saved = null
+  clearedLoop = Math.max(clearedLoop, sim.loop)
+  try { localStorage.setItem('autoscavenger_clearedLoop', String(clearedLoop)) } catch (e) { /* ignore */ }
   let rank = []
   try {
+    await save.set('clearedLoop', clearedLoop)
     await save.remove('save')
     await scores.submit(E.stats.time, { order: 'asc' })
     rank = (await scores.top(10, { order: 'asc' })) || []
   } catch (e) { console.warn('score failed', e) }
-  ui.showResult(E.stats, rank, palcade.player && palcade.player.id)
+  ui.showResult(E.stats, rank, palcade.player && palcade.player.id, sim.loop)
   await palcade.gameservice.finish()
 }
 
@@ -586,6 +724,7 @@ function frame(now) {
     if (tool) { input.action = false; input.actionPressed = false }
     if (focusT > 0) { focusT -= real; if (focusT <= 0 && world.cam.focus && !selected) world.cam.focus = null }
     if (sim.phase === 'found' && input.actionPressed && nearButton(sim)) startEnding()
+    else if (!tool && input.actionPressed && nearMystic(sim)) talkMystic()
     else {
       let left = simDt; let first = true
       while (left > 0.0001) {
@@ -593,7 +732,7 @@ function frame(now) {
         step(sim, first ? input : { ...input, actionPressed: false }, h)
         left -= h; first = false
       }
-      audio.setVacuum(sim.player.sucking && sim.bag.length < 24)
+      audio.setVacuum(sim.player.sucking && sim.bag.length < (sim.pack2 ? 48 : 24))
       handleEvents()
       preview = updateTool()
       remindTargets(dt)
@@ -608,7 +747,7 @@ function frame(now) {
   world.update(sim, mode === 'pause' ? 0 : cinematic ? simDt : dt, { cinematic, audio, links: mode === 'play' && showAll ? 'all' : 'none', selected: mode === 'play' ? selected : null, preview, marks })
   world.render()
   { const fb = document.getElementById('btn-fire'); const n = sim.mats[6] | 0; if (fb.dataset.n !== String(n)) { fb.dataset.n = n; fb.textContent = '🔥 ' + n } fb.classList.toggle('hidden', !(mode === 'play' && (n > 0 || sim.stage >= 3))) }
-  ui.update(sim, world, dt, mode === 'play' || mode === 'pause' || mode === 'modal' || mode === 'flyover', mode !== 'flyover')
+  ui.update(sim, world, dt, mode === 'play' || mode === 'pause' || mode === 'modal' || mode === 'awake' || mode === 'flyover', mode !== 'flyover')
 }
 function updateEndingWalkOnly(dt) {
   const E = ending
@@ -625,11 +764,12 @@ ui.setLoading(0)
 requestAnimationFrame(frame)
 let pw = 0; let pa = 0
 const prog = () => ui.setLoading(pw * 0.8 + pa * 0.2)
-const [w, , data, lang] = await Promise.all([
+const [w, , data, lang, cleared] = await Promise.all([
   createWorld(canvas, (p) => { pw = Math.max(pw, p); prog() }),
   audio.load((p) => { pa = p; prog() }),
   save.get('save').catch(() => null),
   save.get('lang').catch(() => null),
+  save.get('clearedLoop').catch(() => 0),
 ])
 // the title uses the display font in both languages: wait for it (briefly) so the logo does not flash in a fallback
 await Promise.race([Promise.all([document.fonts.load('400 40px "Dela Gothic One"', messages.ja.title + messages.en.title), document.fonts.load('700 14px "M PLUS Rounded 1c"', messages.ja.story)]), new Promise((r) => setTimeout(r, 2500))]).catch(() => {})
@@ -638,10 +778,18 @@ world.resize()
 world.attach(sim)
 world.showVacpack(false)
 if (lang === 'ja' || lang === 'en') { if (lang !== text.locale) text.setLocale(lang) }
-saved = data && data.v === 4 && Array.isArray(data.ms) && Array.isArray(data.devs) ? data : null
+saved = data && data.v === 5 && Array.isArray(data.ms) && Array.isArray(data.devs) ? data : null
+let localCleared = 0
+try { localCleared = parseInt(localStorage.getItem('autoscavenger_clearedLoop') || '0', 10) || 0 } catch (e) { /* ignore */ }
+if (location.hostname === '127.0.0.1' || location.hostname === 'localhost') {
+  const q = new URLSearchParams(location.search)
+  const qc = parseInt(q.get('cleared') || '0', 10)
+  if (qc > 0) localCleared = Math.max(localCleared, qc)
+}
+clearedLoop = Math.max(cleared | 0, localCleared)
 mode = 'title'
 ui.setLoading(1)
-ui.titleReady(!!saved)
+ui.titleReady(!!saved, clearedLoop)
 ui.renderText()
 for (let i = 1; i <= STORY_PAGES; i++) { const im = new Image(); im.src = `assets/story${i}.jpg` }   // warm the opening pictures
 funnel(1, 'Loaded')
@@ -650,8 +798,9 @@ if (location.hostname === '127.0.0.1' || location.hostname === 'localhost') {
   window.__game = {
     get sim() { return sim }, get world() { return world }, get mode() { return mode }, get tool() { return tool }, get selected() { return selected }, ui, audio,
     build: (id, o) => build(sim, id, { free: true, ...o }),
-    api: { setTo, setFilter, setMountain, setRecipe, moveDev, removeDev, canPlace, canTarget, AUTO },
-    select, startBuild, confirmTool,
+    api: { setTo, setFilter, setMountain, setRecipe, moveDev, removeDev, canPlace, canTarget, AUTO, unlockPsi, buyPsiUpgrade, infuseDev },
+    select, startBuild, confirmTool, beginGame, talkMystic,
+    setClearedLoop: (n) => { clearedLoop = n; ui.titleReady(!!saved, clearedLoop) },
     reloadFromSave: () => beginGame(JSON.parse(JSON.stringify(toSave(sim)))),
     skip: (sec) => { const idle = { mx: 0, mz: 0, action: false, actionPressed: false }; for (let i = 0; i < sec * 30 && mode === 'play'; i++) { step(sim, idle, 1 / 30); handleEvents() } },
   }
