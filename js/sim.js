@@ -153,6 +153,7 @@ function addDev(sim, kind, x, z, o = {}) {
     buf: [], cnt: new Array(NC).fill(0), inc: 0, to: 0, filter: [1, 1, 1, 1], acc: new Array(NC).fill(0), util: 0, reason: 'idle', paid: new Array(NS).fill(0),
     proc: !!S.proc, goods: !!S.goods, dispose: !!S.dispose, mach: !!S.mach, mobile: !!S.mobile, mat: S.mat ?? -1, prog: 0, done: 0, dir: 0,
   }
+  d.incC = new Array(NC).fill(0)   // incoming items already on their way, per category
   if (S.mach) { d.recipe = 0; d.obuf = []; d.crafting = false; d.giveT = 0 }
   if (kind === 'dealer') { d.mat = o.mat; d.ix = DEALERS[o.mat].ix; d.iz = DEALERS[o.mat].iz; d.fixed = true } else if (S.front) d.iz = z + S.front
   if (S.mover) {
@@ -216,7 +217,7 @@ function refreshAccepts(sim) {
     const a = new Array(NC).fill(0)
     if (d.proc) {
       if (d.goods) for (let c = 4; c < 8; c++) a[c] = 1   // gears, circuits, molotovs, cores (no oil cans)
-      else if (d.dispose) { a[3] = 1; a[11] = 1 }        // oil junk and oil cans
+      else if (d.dispose) a[11] = 1                       // oil cans only: oil junk must go through a refinery first
       else if (d.mat < 0) for (let c = 0; c < NM; c++) a[c] = 1
       else a[d.mat] = 1
     } else if (d.mach) for (const [c] of recipesOf(d.kind)[d.recipe].in) a[c] = 1
@@ -251,15 +252,18 @@ function maskFor(sim, d) {
 
 function push(d, type) { d.buf.push(type); if (type !== TREASURE) d.cnt[MAT[type]]++ }
 function takeAt(d, i) { const t = d.buf.splice(i, 1)[0]; if (t !== TREASURE) d.cnt[MAT[t]]--; return t }
+/** Room kept for items on their way (drones, launcher shots), counted per category. */
+function reserve(T, t, n) { if (t === TREASURE || n <= 0) return; T.inc += n; T.incC[MAT[t]] += n }
+function unreserve(T, t, n) { if (t === TREASURE || n <= 0) return; n = Math.min(n, T.incC[MAT[t]]); T.inc -= n; T.incC[MAT[t]] -= n }
 /** A plain hopper full of oil takes nothing any more. */
 export const clogged = (d) => d.kind === 'hopper' && d.cnt[3] >= SPEC.hopper.clog
 /** How many of a category a machine keeps waiting: four crafts' worth. */
 function machLimit(d, cat) { const r = recipesOf(d.kind)[d.recipe].in.find(([c]) => c === cat); return !r ? 0 : d.kind === 'decL' ? 24 : r[1] * 4 }   // the refinery keeps a big tank of oil junk
-function room(d, type) {
+export function room(d, type) {
   if (d.buf.length + d.inc >= d.cap) return false
   if (type === TREASURE) return true
   if (isHopper(d)) return !clogged(d) && d.cnt[MAT[type]] < d.cap / 3
-  if (d.mach) return d.cnt[MAT[type]] + d.inc < machLimit(d, MAT[type])
+  if (d.mach) return d.cnt[MAT[type]] + d.incC[MAT[type]] < machLimit(d, MAT[type])   // per material: one input on its way must not block another
   return true
 }
 export function takes(d, type) { return type === TREASURE || !!d.acc[MAT[type]] }
@@ -406,7 +410,7 @@ export function build(sim, id, o = {}) {
 export function removeDev(sim, d) {
   if (!d || d.fixed) return false
   const dump = [...d.buf, ...(d.obuf || []), ...(d.v ? d.v.cargo : []), ...(d.cargo || []), ...(d.hold || []), ...(d.items ? d.items.map((i) => i.t) : []), ...(d.shots ? d.shots.map((s) => s.type) : [])]
-  if (d.shots) for (const s of d.shots) { const T = sim.byId.get(s.to); if (T) T.inc = Math.max(0, T.inc - 1) }
+  if (d.shots) for (const s of d.shots) { const T = sim.byId.get(s.to); if (T) unreserve(T, s.type, 1) }
   for (const t of dump) spill(sim, t, d.x, d.z)
   for (let m = 0; m < NS; m++) sim.mats[m] += d.paid[m]
   sim.devs.splice(sim.devs.indexOf(d), 1); sim.byId.delete(d.id)
@@ -745,7 +749,7 @@ function findJob(sim, d, x, z) {
 /** Free room for one more item in a destination, counting what is already on its way. */
 function freeFor(T, t) {
   if (!takes(T, t)) return 0
-  if (T.mach) return Math.max(0, machLimit(T, MAT[t]) - T.cnt[MAT[t]] - T.inc)
+  if (T.mach) return Math.max(0, machLimit(T, MAT[t]) - T.cnt[MAT[t]] - T.incC[MAT[t]])
   return Math.max(0, T.cap - T.buf.length - T.inc)
 }
 
@@ -755,7 +759,7 @@ function stepDrone(sim, d, dt) {
   const busy = v.state !== 'idle'
   d.util += ((busy ? 1 : 0) - d.util) * Math.min(1, dt / 12)
   v.actT -= dt
-  const release = () => { const T = v.job && sim.byId.get(v.job.dst); if (T) T.inc = Math.max(0, T.inc - (v.job.res || 0)); if (v.job) v.job.res = 0 }
+  const release = () => { const T = v.job && sim.byId.get(v.job.dst); if (T) unreserve(T, v.job.type, v.job.res || 0); if (v.job) v.job.res = 0 }
   const plan = () => {
     // first deliver what is still on board, then look for new work
     if (v.cargo.length) {
@@ -769,7 +773,7 @@ function stepDrone(sim, d, dt) {
     if (!job) return false
     const T = sim.byId.get(job.dst)
     job.res = Math.min(S.vcap, freeFor(T, job.type) || 1)
-    T.inc += job.res
+    reserve(T, job.type, job.res)
     v.job = job; v.state = 'toSrc'
     emit(sim, { type: 'depart', carrier: d })
     return true
@@ -801,7 +805,7 @@ function stepDrone(sim, d, dt) {
         break
       }
       // loaded what there was: give back the room that was kept but not used
-      if (T) T.inc = Math.max(0, T.inc - (v.job.res - v.cargo.length))
+      if (T) unreserve(T, v.job.type, v.job.res - v.cargo.length)
       v.job.res = v.cargo.length
       if (!v.cargo.length) { v.job = null; v.state = 'idle'; v.scanT = 0.2; break }
       v.state = 'toDst'
@@ -821,7 +825,7 @@ function stepDrone(sim, d, dt) {
       if (v.actT > 0) break
       const t = v.cargo[0]
       if (T && t != null && takes(T, t) && (v.job.res > 0 || room(T, t))) {
-        if (v.job.res > 0) { T.inc = Math.max(0, T.inc - 1); v.job.res-- }
+        if (v.job.res > 0) { unreserve(T, t, 1); v.job.res-- }
         if (room(T, t)) {
           v.cargo.shift(); push(T, t); v.actT = S.load / sim.boost
           emit(sim, { type: 'give', fx: v.x, fz: v.z, fy: 2.2, node: T, item: t })
@@ -907,7 +911,7 @@ function stepCannon(sim, d, dt) {
     if (s.t > 0) continue
     d.shots.splice(i, 1)
     const T = sim.byId.get(s.to)
-    if (T) { T.inc = Math.max(0, T.inc - 1); push(T, s.type); emit(sim, { type: 'land', node: T, item: s.type }) } else spill(sim, s.type, d.x, d.z)
+    if (T) { unreserve(T, s.type, 1); push(T, s.type); emit(sim, { type: 'land', node: T, item: s.type }) } else spill(sim, s.type, d.x, d.z)
     // (a volley is several shots that leave together)
   }
   const T = sim.byId.get(d.to)
@@ -925,7 +929,7 @@ function stepCannon(sim, d, dt) {
         if (j < 0) break
         const t = takeAt(d, j)
         const dur = 0.8 + dist / 45 + n * 0.06
-        T.inc++
+        reserve(T, t, 1)
         d.shots.push({ t: dur, type: t, to: T.id })
         emit(sim, { type: 'shot', from: d, node: T, item: t, dur, n })
       }

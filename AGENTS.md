@@ -15,10 +15,11 @@
 - Junk launchers and sorting hoppers (plain and advanced, plain and long-range) cannot be moved once placed (SPEC `anchored`); they can still be removed.
 - Owner's balance (2026-11-30): plain launcher reaches 30 m (about one mountain), the long-range one anything. Used robo vac holds 4,
   super robo vac 48 at twice the speed. No battery. Oil cannot be held by hand; only the refinery makes oil cans; gear = silver block +
-  oil can, circuit = silver block + plastic block + oil can, core = gear + circuit. Gears / circuits pay for super jet boots, the big
+  oil can, circuit = copper block + plastic block + oil can, core = gear + circuit. Gears / circuits pay for super jet boots, the big
   vacuum pack, the advanced hopper, the big crane and the long-range launcher.
 - Oil is never stocked (owner, 2026-11-30): depots do not take oil cans, spilled / credited oil is lost, the furnace yields no oil.
-  Surplus oil goes to the oil disposal plant (`disposer`: oil junk + oil cans, holds 10, one per 4 s, drone tier last).
+  Surplus oil goes to the oil disposal plant (`disposer`: oil cans only, never oil junk; holds 10, one per 0.1 s, drone tier last).
+  Up to 10 refineries.
   Assemblers also make molotovs from 2 oil cans; depots stock them in slot 6; R (or the 🔥 touch button) throws one at the nearest
   open mountain within 14 m and blows 30 items away (`throwMolotov`, a small blast without materials).
 - Robo vacs move on to the nearest open mountain by themselves when theirs runs out of what they collect.
@@ -80,7 +81,7 @@
   collision and block building on their footprint (`why_locked`). Clearing a mountain pays a bonus.
 - Stock `sim.mats` has 8 slots: silver, copper, plastic, oil (always 0; #c9a227 amber is still the oil colour), then goods (gear, circuit, molotov, core). Item categories (`NC`=12): 0-3 junk by main
   material, 4-7 goods, 8-11 blocks. `acc` of every inlet is per category; the player and collectors only pick oil junk once something accepts it.
-- Production line (stage 3, floor only): Press (4 junk -> silver or plastic block), Refinery (`decL`, a machine: oil junk -> oil can; model recoloured
+- Production line (stage 3, floor only): Press (4 junk -> silver, plastic or copper block; recipe order [0, 2, 1] keeps old saves), Refinery (`decL`, a machine: oil junk -> oil can; model recoloured
   amber), Assembler (gear / circuit / core / molotov), Depot (goods -> stock), Oil disposal plant (anywhere, not only on the floor). Presses and assemblers hand results to their destination
   (`to`) within 18 m. Goods pay for omni vac, furnace and turbo (`BUILDS` costs 4-7). A belt that mixes items can deadlock a machine: that is intended.
 - The treasure is deep in mountain 10. Picked by hand / vacuum: found at once. Picked by a machine: a dealer notices and brings it
@@ -95,6 +96,8 @@
   model with `yaw` so its front faces +Z (crane 0, launcher PI, most Tripo props -PI/2, carrier PI/2).
 - Piles are one InstancedMesh per mountain and item type (culled per mountain, fewer instances when far); removed items are zero-scaled;
   `layout(M)` lays the remaining ones out again when the pile has shrunk by more than about 1.4%.
+- Reservations for items on their way are per category (`incC`, `reserve` / `unreserve` in sim.js). Never go back to one shared
+  counter: it let one input block the others and stopped circuits (three inputs) from being made.
 - Save format `v: 4` (8 stock slots, upgrades bt2 / pk2, devices with positions, filters, recipes and destinations by index). Older saves are ignored.
 - The oil extractor and the disposal plant have no models of their own (generation credits were 0): tinted press / furnace (`VARIANT` in world.js);
   big crane, long-range launcher and advanced hopper are tinted, scaled copies too.

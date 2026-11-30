@@ -4,7 +4,7 @@
 //   node tools/simtest.mjs --units    small checks of belts, hoppers, cannons, drones, blasting and save / load
 import {
   createSim, step, build, setRecipe, throwMolotov, buildCost, buildCount, buildVisible, canAfford, canPlace, canTarget, setTo, setFilter, setMountain, moveDev, removeDev,
-  mountainHas, bagCap, takes, toSave, isInlet, totalRemaining, clogged,
+  mountainHas, bagCap, takes, room, toSave, isInlet, totalRemaining, clogged,
 } from '../js/sim.js'
 import { BUILDS, SPEC, FLOOR, DEALERS, ITEM_TYPES, recipesOf } from '../js/data.js'
 
@@ -112,13 +112,14 @@ if (process.argv.includes('--units')) {
     const stuff = (d, types) => { for (const t of types) { d.buf.push(t); d.cnt[ITEM_TYPES[t].mat]++ } }
     const pS = build(sim, 'press', { free: true, x: -24, z: -2 }); setRecipe(sim, pS, 0)
     const pP = build(sim, 'press', { free: true, x: -14, z: -2 }); setRecipe(sim, pP, 1)
+    const pC = build(sim, 'press', { free: true, x: -25, z: 8 }); setRecipe(sim, pC, 2)
     const ref = build(sim, 'decL', { free: true, x: -4, z: -2 })
     const asm = build(sim, 'assembler', { free: true, x: -14, z: 8 })
     const dep = build(sim, 'depot', { free: true, x: -2, z: 9 })
     ok('line placed on the floor', !!(pS && pP && ref && asm && dep))
-    ok('presses and refinery -> assembler -> depot', setTo(sim, pS, asm.id) && setTo(sim, pP, asm.id) && setTo(sim, ref, asm.id) && setTo(sim, asm, dep.id))
+    ok('presses and refinery -> assembler -> depot', setTo(sim, pS, asm.id) && setTo(sim, pP, asm.id) && setTo(sim, pC, asm.id) && setTo(sim, ref, asm.id) && setTo(sim, asm, dep.id))
     run(sim, 1)
-    ok('press makes only silver or plastic blocks', recipesOf('press').length === 2 && pS.acc[0] && pP.acc[2] && !pP.acc[1], pP.acc.join(''))
+    ok('press makes silver, plastic or copper blocks', recipesOf('press').length === 3 && pS.acc[0] && pP.acc[2] && !pP.acc[1] && pC.acc[1] && !pC.acc[0], pC.acc.join(''))
     ok('refinery takes oil junk and makes oil cans', ref.acc[3] && recipesOf('decL')[0].out === 11)
     ok('gear needs silver block and oil can', asm.acc[8] && asm.acc[11] && !asm.acc[9] && !asm.acc[10], asm.acc.join(''))
     ok('depot takes gears, circuits, molotovs and cores, not oil cans', dep.acc[4] && dep.acc[5] && dep.acc[6] && dep.acc[7] && !dep.acc[11] && !dep.acc[8], dep.acc.join(''))
@@ -129,8 +130,8 @@ if (process.argv.includes('--units')) {
     run(sim, 30)
     ok('a gear came out of the line', sim.mats[4] >= 1, `gears ${sim.mats[4]} made ${sim.stats.made}`)
     setRecipe(sim, asm, 1); run(sim, 0.1)
-    ok('circuit needs silver, plastic and oil', asm.acc[8] && asm.acc[10] && asm.acc[11])
-    feed(pS, [0, 1, 0, 1, 0, 1, 0, 1]); feed(pP, [4, 5, 4, 5, 4, 5, 4, 5]); stuff(ref, [6, 7, 6, 7])
+    ok('circuit needs copper, plastic and oil', asm.acc[9] && asm.acc[10] && asm.acc[11] && !asm.acc[8])
+    feed(pC, [2, 3, 2, 3, 2, 3, 2, 3]); feed(pP, [4, 5, 4, 5, 4, 5, 4, 5]); stuff(ref, [6, 7, 6, 7])
     sim.player.x = 0; sim.player.z = 14
     run(sim, 30)
     ok('a circuit came out of the line', sim.mats[5] >= 1, `circuits ${sim.mats[5]}`)
@@ -156,11 +157,11 @@ if (process.argv.includes('--units')) {
     // the disposal plant
     const dis = build(sim, 'disposer', { free: true, x: 14, z: 10 })
     run(sim, 0.1)
-    ok('disposal plant takes oil junk and oil cans only', !!dis && dis.acc[3] && dis.acc[11] && !dis.acc[0] && dis.cap === 10, dis ? dis.acc.join('') : 'not built')
-    stuff(dis, [6, 7, 11, 6, 7, 11, 6, 7, 11, 6])
-    ok('holds 10 at most', !takes(dis, 6) || dis.buf.length >= 10)
-    const n0 = dis.buf.length; run(sim, 12)
-    ok('disposes slowly (about one every 4 s)', n0 - dis.buf.length >= 2 && n0 - dis.buf.length <= 3 && sim.mats[3] === 0, `${n0} -> ${dis.buf.length}`)
+    ok('disposal plant takes oil cans only, not oil junk', !!dis && dis.acc[11] && !dis.acc[3] && !dis.acc[0] && dis.cap === 10, dis ? dis.acc.join('') : 'not built')
+    stuff(dis, [11, 11, 11, 11, 11, 11, 11, 11, 11, 11])
+    ok('holds 10 at most', !room(dis, 11))
+    const n0 = dis.buf.length; run(sim, 1.2)
+    ok('disposes of waste oil very fast', dis.buf.length === 0 && sim.mats[3] === 0, `${n0} -> ${dis.buf.length}`)
     // oil cannot be carried by hand
     sim.player.x = ref.ix; sim.player.z = ref.iz; sim.bag = []; run(sim, 1)
     ok('the player bag never holds oil', !sim.bag.some((t) => ITEM_TYPES[t].mat === 3))
@@ -250,6 +251,16 @@ if (process.argv.includes('--units')) {
     ok('drone moved blocks from the press to the assembler', asm.done > 0 || asm.cnt[8] > 0, `asm cnt8=${asm.cnt[8]} done=${asm.done} press obuf=${pS.obuf.length}`)
     void dep; void dr
   }
+  {
+    // per-material reservations: a drone bringing silver blocks must not block plastic or oil for a circuit
+    const sim = createSim(null)
+    sim.stage = 3; sim.vacuum = true
+    build(sim, 'press', { free: true, x: -24, z: -2 })
+    const asm = build(sim, 'assembler', { free: true, x: -14, z: 8 }); setRecipe(sim, asm, 1)
+    run(sim, 0.1)
+    asm.inc += 4; asm.incC[9] += 4   // four copper blocks on their way
+    ok('plastic and oil still fit while copper is on its way', room(asm, 10) && room(asm, 11) && !room(asm, 9))
+  }
   process.exit()
 }
 
@@ -289,7 +300,7 @@ function wire(d) {
     d.filter = [0, 0, 0, 0]; setFilter(sim, d, m, 1)
     // late game: silver and plastic feed the presses, oil the refinery (oil cannot be carried by hand)
     const near = (list) => list.sort((a, b) => hyp(a.x - d.x, a.z - d.z) - hyp(b.x - d.x, b.z - d.z))[0]
-    const press = (m === 0 || m === 2) && d.no <= 4 ? near(of('press').filter((p) => p.acc[m])) : null   // one silver and one plastic vac feed the presses
+    const press = m < 3 && d.no <= 6 ? near(of('press').filter((p) => p.acc[m])) : null   // the first vacs of each material feed the presses
     const pad = press || (m === 3 ? of('decL').sort((a, b) => hyp(a.x - d.x, a.z - d.z) - hyp(b.x - d.x, b.z - d.z))[0] : sim.devs.filter((c) => (c.kind === 'carrier' || c.kind === 'autoCarrier') && c.acc[m]).sort((a, b) => hyp(a.x - d.x, a.z - d.z) - hyp(b.x - d.x, b.z - d.z))[0])
     const T = pad || procFor(m)
     if (T) setTo(sim, d, T.id)
@@ -305,7 +316,7 @@ function wire(d) {
     if (T) setTo(sim, d, T.id)
     else if (!seen.has('far' + d.id)) { seen.add('far' + d.id); log('cannon has nothing in range') }
   } else if (d.kind === 'press') {
-    setRecipe(sim, d, (d.no - 1) % 2)   // 1: silver blocks, 2: plastic blocks; drones carry them on
+    setRecipe(sim, d, (d.no - 1) % 3)   // 1: silver, 2: plastic, 3: copper blocks; drones carry them on
   } else if (d.kind === 'assembler') {
     setRecipe(sim, d, (d.no - 1) % 2)   // 1: gears, 2: circuits
   } else if (d.kind === 'crane') {
@@ -376,7 +387,7 @@ while (sim.treasure !== 'found' && sim.t < 60 * 120) {
       if (!buildVisible(sim, b) || buildCount(sim, b.id) >= b.max || !canAfford(sim, buildCost(sim, b))) continue
       if (b.id === 'blast' && !(sim.mats.every((v, m) => v > buildCost(sim, b)[m] * 4) && sim.mountains[9].unlocked)) continue
       if (b.id === 'carrier' && buildCount(sim, 'carrier') >= 3 && buildCount(sim, 'robovac') < 2) continue
-      const LIMIT = { press: 2, assembler: 2, depot: 1, decL: 2, drone: 4, disposer: 3 }
+      const LIMIT = { press: 3, assembler: 2, depot: 1, decL: 2, drone: 4, disposer: 3 }
       if (LIMIT[b.id] != null && buildCount(sim, b.id) >= LIMIT[b.id]) continue
       const r = place(b.id)
       if (r) { log('build ' + b.id + ' #' + buildCount(sim, b.id)); break }

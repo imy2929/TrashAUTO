@@ -320,7 +320,7 @@ export function createUI(text, actions) {
       }
       if (d.mach) {
         const list = recipesOf(d.kind)
-        const names = list.map((R, i) => [i, d.kind === 'press' ? `${catName(i)} → ${catName(ITEM_TYPES[R.out].mat)}` : catName(ITEM_TYPES[R.out].mat)])
+        const names = list.map((R, i) => [i, d.kind === 'press' ? `${catName(R.in[0][0])} → ${catName(ITEM_TYPES[R.out].mat)}` : catName(ITEM_TYPES[R.out].mat)])
         field(t('dev_recipe'), select(names, d.recipe, (v) => actions.setRecipe(d, v)))
         body.append(el('div', 'recipe', `${needsText(list[d.recipe])}  →  ${catName(ITEM_TYPES[list[d.recipe].out].mat)}`))
       }

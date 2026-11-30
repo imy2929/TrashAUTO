@@ -33,12 +33,12 @@ export const TREASURE = 99   // the ring: not an index into ITEM_TYPES
 export const JUNK_TYPES = 8
 
 // Factory recipes. in = [[category, count]], out = item type, time = seconds at normal speed.
-// Presses make silver and plastic blocks; oil cans only come out of the refinery.
-export const PRESS_RECIPES = [0, 2].map((m) => ({ in: [[m, 4]], out: 8 + m, time: 2 }))
+// Presses make silver, plastic and copper blocks (this order keeps old saves' recipe numbers); oil cans only come out of the refinery.
+export const PRESS_RECIPES = [0, 2, 1].map((m) => ({ in: [[m, 4]], out: 8 + m, time: 2 }))
 export const REFINERY_RECIPES = [{ in: [[3, 1]], out: 11, time: 0.7 }]
 export const ASM_RECIPES = [
   { id: 'gear', in: [[8, 1], [11, 1]], out: 12, time: 3 },              // silver + oil
-  { id: 'circuit', in: [[8, 1], [10, 1], [11, 1]], out: 13, time: 3.5 }, // silver + plastic + oil
+  { id: 'circuit', in: [[9, 1], [10, 1], [11, 1]], out: 13, time: 3.5 }, // copper + plastic + oil
   { id: 'core', in: [[4, 1], [5, 1]], out: 15, time: 5 },               // gear + circuit
   { id: 'molotov', in: [[11, 2]], out: 14, time: 3 },                   // oil only
 ]
@@ -98,7 +98,7 @@ export const SPEC = {
   decP: { proc: 1, mat: 2, rate: 0.4, cap: 30, zone: 2.3, solid: 1.4, r: 1.9, floor: 1, front: 2.7 },
   decL: { mach: 1, cap: 30, zone: 2.4, solid: 1.5, r: 2.1, floor: 1, front: 2.9, reach: 18 },
   extractor: { cap: 12, rate: 0.35, near: 4.5, r: 1.5, solid: 1.0 },
-  disposer: { proc: 1, dispose: 1, mat: -3, rate: 4, cap: 10, zone: 2.3, solid: 1.4, r: 2.0, front: 2.6 },   // destroys surplus oil, slowly
+  disposer: { proc: 1, dispose: 1, mat: -3, rate: 0.1, cap: 10, zone: 2.3, solid: 1.4, r: 2.0, front: 2.6 },   // destroys surplus oil cans (waste oil) very fast; not oil junk
   depot: { proc: 1, goods: 1, mat: -2, rate: 0.2, cap: 40, zone: 2.4, solid: 1.5, r: 2.1, floor: 1, front: 2.8 },
   press: { mach: 1, cap: 36, zone: 2.3, solid: 1.5, r: 2.1, floor: 1, front: 2.8, reach: 18 },
   assembler: { mach: 1, cap: 40, zone: 2.4, solid: 1.6, r: 2.3, floor: 1, front: 3.0, reach: 18 },
@@ -142,7 +142,7 @@ export const BUILDS = [
   { id: 'autoCarrier', max: 4, cost: C(130, 130, 130), grow: 1.4, place: 'spot', req: ['crane', 1] },
   { id: 'drone', max: 8, cost: C(110, 90, 150), grow: 1.3, place: 'spot', req: ['cannon', 1] },
   // the production line: opens with the last mountains
-  { id: 'decL', max: 4, cost: C(40, 50, 50), grow: 1.6, place: 'spot', stage: 3 },
+  { id: 'decL', max: 10, cost: C(40, 50, 50), grow: 1.6, place: 'spot', stage: 3 },
   { id: 'disposer', max: 4, cost: C(50, 50, 40), grow: 1.3, place: 'spot', stage: 3, req: ['decL', 1] },
   { id: 'extractor', max: 6, cost: C(40, 40, 30), grow: 1.25, place: 'spot', stage: 3, req: ['hopper', 1] },
   { id: 'press', max: 8, cost: C(50, 60, 50), grow: 1.25, place: 'spot', stage: 3 },
