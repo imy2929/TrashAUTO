@@ -1236,7 +1236,7 @@ export async function createWorld(canvas, onProgress) {
         v.body.scale.setScalar((v.base || 1) * pop)
         if ((d.reason === 'noItems' || d.reason === 'noTarget' || d.reason === 'noAccept') && Math.random() < dt * 2) sparks.spawn(d.x, 0.9, d.z, 0, 1.2, 0, 0.6, 0.3, 0.05, '#e5484d', '#e5484d', 0.9, 0, 0)
         if (showLink) {
-          const T = sim.byId.get(d.to); const M = sim.mountains[d.m]
+          const T = sim.byId.get(d.to === AUTO ? d.autoDst : d.to); const M = sim.mountains[d.m]
           if (T) link(d.x, d.z, T.ix, T.iz, matColor(d), 0.4)
           if (M && M.curR > 0) { const a = Math.atan2(d.z - M.z, d.x - M.x); link(M.x + Math.cos(a) * M.curR, M.z + Math.sin(a) * M.curR, d.x, d.z, matColor(d), 0.4) }
         }

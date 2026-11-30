@@ -121,7 +121,7 @@ export const SPEC = {
   furnace: { proc: 1, mat: -1, rate: 0.08, cap: 120, zone: 2.8, solid: 2.2, r: 2.7, floor: 1, front: 3.6 },
   carrier: { mover: 1, vcap: 8, speed: 5, cap: 30, zone: 1.9, r: 1.9 },
   autoCarrier: { mover: 1, vcap: 30, speed: 8.5, cap: 60, zone: 2.1, r: 2.1 },
-  drone: { mover: 1, fly: 1, vcap: 24, speed: 20, load: 0.025, cap: 48, zone: 1.7, r: 1.6 },   // owner: twice a crane (~370 items/min over 20 m)
+  drone: { mover: 1, fly: 1, vcap: 24, speed: 40, load: 0.025, cap: 48, zone: 1.7, r: 1.6 },   // 2x speed (40 m/s), farthest-first routing
   belt: { speed: 0.875, gap: 0.75, min: 3, max: 45, cap: 4, zone: 1.5, r: 0 },
   belt2: { speed: 8.75, gap: 0.75, min: 3, max: 45, cap: 16, zone: 1.5, r: 0 },   // 10x plain belt (~700 items/min), fastest transport in the game
   hopper: { cap: 60, zone: 2.0, r: 1.5, solid: 1.1, anchored: 1, clog: 12 },

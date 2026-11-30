@@ -356,6 +356,63 @@ if (process.argv.includes('--units')) {
     const sim2b = createSim(s2)
     ok('Loop 2 save / load keeps loop, mountains, psi, cursed machines', sim2b.loop === 2 && totalRemaining(sim2b) === totalRemaining(sim2) && sim2b.psi.auto && sim2b.devs.some((d) => d.cursed) && sim2b.devs.find((d) => d.kind === 'drone').cap === cap0 * 2, `${JSON.stringify(s2).length} bytes`)
   }
+  {
+    // Auto-selection routing patterns:
+    // 1) autoCarrier: nearest first (dealers, decomposers, presses included)
+    // 2) drone: 2x speed (40) and farthest first
+    // 3) psychokinesis & omniVac (AUTO): important first (Press -> Decomposer -> Hopper -> Dealer)
+    const sim = createSim(null, { loop: 2 })
+    sim.stage = 3; sim.vacuum = true
+    build(sim, 'carrier', { free: true, x: 40, z: 10 })
+    const nearDec = build(sim, 'decS', { free: true, x: -6, z: -2 })
+    const farDec = build(sim, 'decS', { free: true, x: 26, z: 10 })
+    const pr = build(sim, 'press', { free: true, x: -24, z: 10 }); setRecipe(sim, pr, 0)
+    build(sim, 'robovac', { free: true }); build(sim, 'robovac', { free: true })
+    const M0 = sim.mountains[0]
+    build(sim, 'crane', { free: true, x: M0.x - 5, z: M0.z + M0.curR + 2 })
+    build(sim, 'assembler', { free: true, x: -16, z: 10 })
+    // autoCarrier near (-6, -10) -> nearest silver consumer is dealer0 (-6.5, -13.6)
+    const ac = build(sim, 'autoCarrier', { free: true, x: -6, z: -10 })
+    ac.buf.push(0, 0, 0); ac.cnt[0] += 3
+    run(sim, 2.5)
+    ok('autoCarrier chooses nearest consumer (dealer0)', sim.devs[0].buf.length + sim.devs[0].done === 3 && nearDec.buf.length === 0, `dealer0=${sim.devs[0].buf.length + sim.devs[0].done} nearDec=${nearDec.buf.length}`)
+    // drone at (2, -20) with silver on its pad -> farthest silver consumer is pr (-24, 12.8, ~41.9m vs farDec ~40.6m)
+    const dr = build(sim, 'drone', { free: true, x: 2, z: -20 })
+    dr.buf.push(0, 0); dr.cnt[0] += 2
+    run(sim, 0.6)
+    ok('drone speed is doubled (40) and picks farthest consumer', SPEC.drone.speed === 40 && dr.v.job && dr.v.job.dst === pr.id, `speed=${SPEC.drone.speed} dst=${dr.v.job && sim.byId.get(dr.v.job.dst)?.x}`)
+    removeDev(sim, dr)
+    // Psychokinesis & omniVac (AUTO): Press -> Decomposer -> Hopper -> Dealer
+    const hop = build(sim, 'hopper', { free: true, x: 0, z: -22 })
+    build(sim, 'belt', { free: true, x: hop.ix, z: hop.iz, x2: DEALERS[0].ix, z2: DEALERS[0].iz })
+    run(sim, 0.1)
+    unlockPsi(sim)
+    sim.player.x = M0.x; sim.player.z = M0.z + M0.curR + 1.5
+    for (let j = 0; j < M0.vn; j++) if (M0.alive[j] && ITEM_TYPES[M0.types[j]].mat !== 0) { M0.alive[j] = 0; M0.remBy[ITEM_TYPES[M0.types[j]].mat] -= M0.stock[j]; M0.remaining -= M0.stock[j]; M0.stock[j] = 0 }
+    pr.buf.length = 0; pr.cnt.fill(0); nearDec.buf.length = 0; nearDec.cnt.fill(0); farDec.buf.length = 0; farDec.cnt.fill(0); hop.buf.length = 0; hop.cnt.fill(0); sim.devs[0].buf.length = 0; sim.devs[0].cnt.fill(0)
+    // Fire psychokinesis for 0.6s -> should fill Press first (before decomposers/hopper/dealer)!
+    for (let i = 0; i < 18; i++) step(sim, { mx: 0, mz: 0, action: true, actionPressed: i === 0 }, 1 / 30)
+    ok('psychokinesis fills Press before Decomposer/Hopper/Dealer', pr.buf.length + pr.done > 0 && nearDec.buf.length === 0 && hop.buf.length === 0, `pr=${pr.buf.length} dec=${nearDec.buf.length} hop=${hop.buf.length}`)
+    // Fill Press (and pause crafting with full obuf) -> next psychokinesis should fill Decomposer (before Hopper/Dealer)
+    pr.obuf = [8, 8, 8, 8, 8, 8, 8, 8]
+    while (room(pr, 0)) { pr.buf.push(0); pr.cnt[0]++ }
+    for (let i = 0; i < 18; i++) step(sim, { mx: 0, mz: 0, action: true, actionPressed: false }, 1 / 30)
+    ok('psychokinesis fills Decomposer when Press is full', nearDec.buf.length + nearDec.done > 0 && hop.buf.length === 0, `dec=${nearDec.buf.length + nearDec.done} hop=${hop.buf.length}`)
+    // Fill both Decomposers -> next psychokinesis should fill Hopper (before Dealer)
+    const hBelt = sim.devs.find((d) => d.from === hop.id)
+    while (room(nearDec, 0)) { nearDec.buf.push(0); nearDec.cnt[0]++ }
+    while (room(farDec, 0)) { farDec.buf.push(0); farDec.cnt[0]++ }
+    nearDec.prog = 0; farDec.prog = 0; sim.psi.acc = 3
+    step(sim, { mx: 0, mz: 0, action: true, actionPressed: false }, 1 / 30)
+    const hopGot = hop.buf.length + (hBelt ? hBelt.items.length : 0)
+    ok('psychokinesis fills Hopper when Decomposers are full', hopGot > 0 && sim.devs[0].buf.length === 0, `hop=${hopGot} dealer=${sim.devs[0].buf.length}`)
+    // Super Robo Vac (omniVac) defaults to AUTO and fills Press -> Decomposer -> Hopper -> Dealer
+    const ov = build(sim, 'omniVac', { free: true })
+    pr.buf.length = 0; pr.cnt.fill(0)
+    ov.cargo = [0, 0, 0]; ov.st = 'toT'; ov.autoDst = 0
+    step(sim, idle(), 1 / 30)
+    ok('omniVac AUTO targets Press first (Press -> Decomposer -> Hopper)', ov.to === -1 && ov.autoDst === pr.id, `to=${ov.to} autoDst=${ov.autoDst} pr=${pr.id}`)
+  }
   process.exit()
 }
 

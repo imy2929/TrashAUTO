@@ -407,7 +407,7 @@ export function createUI(text, actions) {
       }
       if (HAS_TO.has(d.kind)) {
         const opts = [[0, t('dev_unset')]]
-        if (d.kind === 'autoCarrier') opts.push([AUTO, t('manage_auto')])
+        if (d.kind === 'autoCarrier' || d.kind === 'omniVac') opts.push([AUTO, t('manage_auto')])
         targets.sort((a, b) => Math.hypot(a.ix - d.x, a.iz - d.z) - Math.hypot(b.ix - d.x, b.iz - d.z))
         for (const T of targets) opts.push([T.id, `${devName(T)}  ${Math.round(Math.hypot(T.ix - d.x, T.iz - d.z))} m`])
         const pick = el('button', 'mini pick', t('dev_pick')); pick.onclick = () => actions.pickTarget(d)

@@ -178,7 +178,7 @@ function addDev(sim, kind, x, z, o = {}) {
   if (kind === 'cannon' || kind === 'longCannon') { d.shots = []; d.cool = 0 }
   if (kind === 'extractor') { d.src = 0; d.t = 0 }
   if (kind === 'crane' || kind === 'bigCrane') { d.m = -1; d.st = 'idle'; d.t = 0; d.hold = []; d.aim = 0; d.scanT = 0 }
-  if (S.mobile) { d.m = o.m ?? -1; d.cargo = []; d.st = 'toM'; d.actT = 0; d.idleT = 0 }
+  if (S.mobile) { d.m = o.m ?? -1; d.cargo = []; d.st = 'toM'; d.actT = 0; d.idleT = 0; if (kind === 'omniVac') { d.to = AUTO; d.autoDst = 0 } }
   sim.devs.push(d); sim.byId.set(d.id, d); sim.dirty = true
   return d
 }
@@ -254,8 +254,29 @@ function refreshAccepts(sim) {
   sim.dirty = false
 }
 
+/** Priority order for important-first auto routing (Psychokinesis & Super Robo Vac): Press/Refinery -> Decomposer/Furnace -> Hopper -> Dealer. */
+function importantTier(p) {
+  if (p.kind === 'press' || p.kind === 'decL') return 0
+  if (p.kind === 'furnace' || p.kind === 'decS' || p.kind === 'decC' || p.kind === 'decP') return 1
+  if (isHopper(p)) return 2
+  if (p.kind === 'dealer') return 3
+  return 99
+}
+
 /** What a collector (crane, robo vac) may pick from a mountain: its filter and what its destination accepts. */
 function maskFor(sim, d) {
+  if (d.to === AUTO) {
+    const m = [0, 0, 0, 0]
+    for (const p of sim.devs) {
+      if (importantTier(p) >= 99) continue
+      for (let c = 0; c < NM; c++) {
+        if (!d.filter[c] || !p.acc[c]) continue
+        if (p.kind === 'hopper' && c === 3) continue
+        m[c] = 1
+      }
+    }
+    return m[0] || m[1] || m[2] || m[3] ? m : null
+  }
   const T = sim.byId.get(d.to)
   if (!T) return null
   const m = [0, 1, 2, 3].map((c) => d.filter[c] & T.acc[c])
@@ -477,7 +498,7 @@ export function moveDev(sim, d, o) {
 
 export function setTo(sim, d, id) {
   if (d.kind === 'drone') return false   // drones choose by themselves
-  if (id === AUTO) { if (d.kind !== 'autoCarrier') return false; d.to = AUTO; sim.dirty = true; return true }
+  if (id === AUTO) { if (d.kind !== 'autoCarrier' && d.kind !== 'omniVac') return false; d.to = AUTO; d.autoDst = 0; sim.dirty = true; if (d.mobile && d.st === 'idle') d.st = 'toM'; return true }
   const T = sim.byId.get(id)
   if (canTarget(sim, d, T)) return false
   d.to = id; sim.dirty = true
@@ -723,14 +744,27 @@ function steerTo(sim, e, tx, tz, speed, dt, skipMountain = -1) {
 
 // ---------------------------------------------------------------- carriers, auto carriers and drones
 
+/** Auto carrier chooses the nearest valid consumer (dealers, decomposers, presses, refineries, furnaces, depots). */
 function bestProc(sim, type, x, z) {
   let best = null; let bs = 1e9
   const m = MAT[type]
   for (const p of sim.devs) {
     if (!(p.proc || p.mach) || !p.acc[m]) continue
-    const tier = p.kind === 'furnace' ? 0 : p.kind === 'dealer' ? 2 : p.mach ? 3 : p.dispose ? 4 : 1   // machines last: a press only gets junk when nothing else wants it
-    const load = (p.buf.length + p.inc) / p.cap
-    const s = tier * 1000 + (load > 0.85 || !room(p, type) ? 1500 : load * 200) + hyp(p.ix - x, p.iz - z)
+    const s = (p.dispose ? 1e5 : 0) + (!room(p, type) ? 2000 : 0) + hyp(p.ix - x, p.iz - z)
+    if (s < bs) { bs = s; best = p }
+  }
+  return best
+}
+
+/** Important-first destination (Press/Refinery -> Decomposer/Furnace -> Hopper -> Dealer), used by Psychokinesis and Super Robo Vac. */
+function bestImportantTarget(sim, type, x, z) {
+  let best = null; let bs = 1e9
+  const m = MAT[type]
+  for (const p of sim.devs) {
+    const tier = importantTier(p)
+    if (tier >= 99 || !p.acc[m] || !room(p, type)) continue
+    if (p.kind === 'hopper' && m === 3) continue
+    const s = tier * 10000 + hyp(p.ix - x, p.iz - z)
     if (s < bs) { bs = s; best = p }
   }
   return best
@@ -847,7 +881,7 @@ const isConsumer = (d) => d.proc || d.mach
 function tierOf(T) { return T.mach ? 0 : T.kind === 'furnace' || T.kind === 'depot' ? 1 : T.kind === 'dealer' ? 3 : T.dispose ? 6 : 1 }   // the disposer only gets what nobody else wants
 const droneTakes = (d, t) => t !== TREASURE && (MAT[t] >= NM || d.filter[MAT[t]])
 
-/** The best job for a drone at (x, z): which item to fetch where and bring where. */
+/** The best job for a drone at (x, z): covers farthest pickup/delivery routes first (waste oil disposer always last). */
 function findJob(sim, d, x, z) {
   let best = null; let bs = 1e9
   const dests = sim.devs.filter(isConsumer)
@@ -858,7 +892,8 @@ function findJob(sim, d, x, z) {
       seen.add(t)
       for (const T of dests) {
         if (T === src.d || !takes(T, t) || !room(T, t)) continue
-        const sc = hyp(src.d.x - x, src.d.z - z) + hyp(T.ix - src.d.x, T.iz - src.d.z) + tierOf(T) * 18 + (src.d === d ? -6 : 0)
+        const dist = hyp(src.d.x - x, src.d.z - z) + hyp(T.ix - src.d.x, T.iz - src.d.z)
+        const sc = (T.dispose ? 1e6 : 0) - dist
         if (sc < bs) { bs = sc; best = { src: src.d.id, obuf: src.obuf, type: t, dst: T.id } }
       }
     }
@@ -885,7 +920,7 @@ function stepDrone(sim, d, dt) {
     if (v.cargo.length) {
       const t = v.cargo[0]
       let T = null; let bs = 1e9
-      for (const e of sim.devs) if (isConsumer(e) && takes(e, t) && room(e, t)) { const sc = hyp(e.ix - v.x, e.iz - v.z) + tierOf(e) * 18; if (sc < bs) { bs = sc; T = e } }
+      for (const e of sim.devs) if (isConsumer(e) && takes(e, t) && room(e, t)) { const sc = (e.dispose ? 1e6 : 0) - hyp(e.ix - v.x, e.iz - v.z); if (sc < bs) { bs = sc; T = e } }
       if (T) { v.job = { dst: T.id, type: t, res: 0 }; v.state = 'toDst'; return true }
       return false
     }
@@ -1172,16 +1207,39 @@ function retarget(sim, v, mask) {
   return true
 }
 
+function pickAutoVacTarget(sim, v) {
+  let best = null; let bs = 1e9
+  const seen = new Set()
+  for (const t of v.cargo) {
+    if (t === TREASURE) continue
+    if (seen.has(t)) continue
+    seen.add(t)
+    const T = bestImportantTarget(sim, t, v.x, v.z)
+    if (!T) continue
+    const s = importantTier(T) * 10000 + hyp(T.ix - v.x, T.iz - v.z)
+    if (s < bs) { bs = s; best = T }
+  }
+  if (!best && v.cargo.includes(TREASURE)) best = sim.devs[1]
+  return best
+}
+
 function stepVac(sim, v, dt) {
   const S = SPEC[v.kind]
   const b = devBoost(sim, v)
-  const T = sim.byId.get(v.to)
+  const auto = v.to === AUTO
+  let T = auto ? sim.byId.get(v.autoDst) : sim.byId.get(v.to)
+  if (auto && v.cargo.length) {
+    if (!T || !v.cargo.some((t) => takes(T, t) && room(T, t))) {
+      T = pickAutoVacTarget(sim, v)
+      v.autoDst = T ? T.id : 0
+    }
+  }
   const mask = maskFor(sim, v)
   const M = sim.mountains[v.m]
   const working = v.st === 'toM' || v.st === 'suck' || v.st === 'toT' || (v.st === 'drop' && v.reason !== 'queueFull')
   v.util += ((working ? 1 : 0) - v.util) * Math.min(1, dt / 12)
   v.actT -= dt
-  if (!T) { v.reason = 'noTarget'; if (v.st !== 'idle') { v.st = 'idle'; v.idleT = 0 } return }
+  if (!auto && !T) { v.reason = 'noTarget'; if (v.st !== 'idle') { v.st = 'idle'; v.idleT = 0 } return }
   switch (v.st) {
     case 'idle': {
       v.idleT += dt
@@ -1206,10 +1264,10 @@ function stepVac(sim, v, dt) {
     }
     case 'suck': {
       v.reason = 'sucking'
-      if (v.cargo.length >= S.vcap || !mask) { v.st = 'toT'; break }
+      if (v.cargo.length >= S.vcap || !mask) { v.st = 'toT'; if (auto) v.autoDst = 0; break }
       if (v.actT <= 0) {
         const it = pickItem(M, mask, v.x, v.z)
-        if (!it) { v.st = v.cargo.length ? 'toT' : 'idle'; v.idleT = 0.5; break }
+        if (!it) { v.st = v.cargo.length ? 'toT' : 'idle'; v.idleT = 0.5; if (auto) v.autoDst = 0; break }
         v.cargo.push(it.type)
         sim.stats.picked++
         v.actT = 1 / (S.rate * b)
@@ -1224,15 +1282,26 @@ function stepVac(sim, v, dt) {
     }
     case 'toT': {
       v.reason = 'moving'
+      if (!T) { v.reason = 'queueFull'; break }
       const a = v.id * 1.9
       if (steerTo(sim, v, T.ix + Math.cos(a) * 1.3, T.iz + Math.sin(a) * 1.3, S.speed * b, dt)) { v.st = 'drop'; v.actT = 0.1 }
       break
     }
     case 'drop': {
       v.reason = 'dropping'
-      if (!v.cargo.length) { v.st = 'toM'; if (mask && (!M || !mountainHas(M, mask)) && !retarget(sim, v, mask)) { v.st = 'idle'; v.idleT = 1 } break }
+      if (!v.cargo.length) { v.autoDst = 0; v.st = 'toM'; if (mask && (!M || !mountainHas(M, mask)) && !retarget(sim, v, mask)) { v.st = 'idle'; v.idleT = 1 } break }
+      if (!T) { v.st = 'toT'; break }
       if (hyp(T.ix - v.x, T.iz - v.z) > 3.2) { v.st = 'toT'; break }
       if (v.actT > 0) break
+      if (auto) {
+        const k = v.cargo.findIndex((t) => takes(T, t) && room(T, t))
+        if (k < 0) { v.autoDst = 0; v.st = 'toT'; break }
+        const t = v.cargo.splice(k, 1)[0]
+        push(T, t)
+        v.actT = (v.kind === 'omniVac' ? 0.04 : 0.1) / b
+        emit(sim, { type: 'give', fx: v.x, fz: v.z, fy: 0.5, node: T, item: t })
+        break
+      }
       const t = v.cargo[0]
       if (!takes(T, t)) { v.cargo.shift(); spill(sim, t, v.x, v.z); break }
       if (!room(T, t)) { v.reason = 'queueFull'; break }
@@ -1338,28 +1407,19 @@ export function throwMolotov(sim) {
 export function bagCap(sim) { return sim.pack2 ? PLAYER.packCap : sim.vacuum ? PLAYER.vacCap : PLAYER.handCap }
 
 function bestPsiTarget(sim, type, x, z) {
-  let best = null; let bs = 1e9
-  const m = MAT[type]
-  for (const p of sim.devs) {
-    if (!((p.proc && !p.goods && !p.dispose) || p.kind === 'decL')) continue
-    if (!p.acc[m] || !room(p, type)) continue
-    const tier = p.kind === 'furnace' ? 0 : p.kind === 'dealer' ? 2 : 1
-    const load = (p.buf.length + p.inc) / p.cap
-    const s = tier * 1000 + load * 200 + hyp(p.ix - x, p.iz - z)
-    if (s < bs) { bs = s; best = p }
-  }
-  return best
+  return bestImportantTarget(sim, type, x, z)
 }
 
 function psiAcceptMask(sim) {
   const mask = [0, 0, 0, 0]
+  const sample = [0, 2, 4, 6]   // representative junk item type for each material 0..3
   for (const p of sim.devs) {
-    if (!((p.proc && !p.goods && !p.dispose) || p.kind === 'decL')) continue
-    if (p.buf.length + p.inc >= p.cap) continue
+    if (importantTier(p) >= 99) continue
     for (let m = 0; m < NM; m++) {
       if (!p.acc[m]) continue
-      if (m === 3 && !sim.psi.overdrive && p.kind !== 'decL') continue
-      if (p.kind === 'decL' && p.cnt[3] + p.incC[3] >= machLimit(p, 3)) continue
+      if (m === 3 && p.kind === 'hopper') continue
+      if (m === 3 && !sim.psi.overdrive && p.kind !== 'decL' && p.kind !== 'hopper2') continue
+      if (!room(p, sample[m])) continue
       mask[m] = 1
     }
   }
@@ -1685,7 +1745,7 @@ function applySave(sim, s) {
     const d = made[i]
     if (!o || !d) return
     if (d.kind === 'drone') d.to = AUTO
-    else if (o.to === -1 && d.kind === 'autoCarrier') d.to = AUTO
+    else if (o.to === -1 && (d.kind === 'autoCarrier' || d.kind === 'omniVac')) d.to = AUTO
     else if (o.to > 0 && made[o.to - 1] && !isBelt(d)) d.to = made[o.to - 1].id
   })
   s.ms.forEach((ms, i) => {
