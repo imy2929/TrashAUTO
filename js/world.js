@@ -40,8 +40,9 @@ const VARIANT = {
   longCannon: { tint: '#b8c4ce', em: '#1c2a36', scale: 1.35 },
   hopper2: { tint: '#c8f4ec', em: '#0a4a44', scale: 1.15 },
   extractor: { tint: '#e3b544', em: '#2a1c00', scale: 0.82 },
+  disposer: { tint: '#c9b8a6', em: '#5a2000', scale: 0.72 },
 }
-const MODEL_OF = { bigCrane: 'crane', longCannon: 'cannon', hopper2: 'hopper', extractor: 'press', carrier: 'carrier', autoCarrier: 'carrier', drone: 'drone', hopper: 'hopper', cannon: 'cannon', crane: 'crane', decS: 'decomposer', decC: 'decomposer', decP: 'decomposer', decL: 'refinery', press: 'press', assembler: 'assembler', depot: 'depot', furnace: 'furnace', blast: 'charge', robovac: 'robovac', omniVac: 'robovac' }
+const MODEL_OF = { disposer: 'furnace', bigCrane: 'crane', longCannon: 'cannon', hopper2: 'hopper', extractor: 'press', carrier: 'carrier', autoCarrier: 'carrier', drone: 'drone', hopper: 'hopper', cannon: 'cannon', crane: 'crane', decS: 'decomposer', decC: 'decomposer', decP: 'decomposer', decL: 'refinery', press: 'press', assembler: 'assembler', depot: 'depot', furnace: 'furnace', blast: 'charge', robovac: 'robovac', omniVac: 'robovac' }
 
 // ------------------------------------------------------------------ junk item geometry (deliberate low poly)
 
@@ -146,17 +147,18 @@ function itemGeometries() {
     tint(new THREE.BoxGeometry(0.08, 0.04, 0.3).translate(-0.18, 0.045, 0), '#ffd166'),
     tint(new THREE.BoxGeometry(0.1, 0.05, 0.05).translate(0.17, 0.05, 0.12), '#e5484d'),
   ])
-  const battery = join([
-    tint(new THREE.CylinderGeometry(0.14, 0.14, 0.5, 8), '#ffe14d'),
-    tint(new THREE.CylinderGeometry(0.145, 0.145, 0.12, 8).translate(0, -0.08, 0), '#3a4650'),
-    tint(new THREE.CylinderGeometry(0.06, 0.06, 0.07, 6).translate(0, 0.28, 0), '#c3ccd6'),
+  // molotov: an amber bottle with a rag in its neck
+  const molotov = join([
+    tint(new THREE.LatheGeometry([[0, 0], [0.14, 0], [0.15, 0.04], [0.15, 0.26], [0.1, 0.34], [0.05, 0.4], [0.05, 0.46]].map(([x, y]) => new THREE.Vector2(x, y)), 8).translate(0, -0.24, 0), '#c98a2a'),
+    tint(new THREE.CylinderGeometry(0.155, 0.155, 0.1, 8).translate(0, -0.08, 0), '#f4ead2'),
+    tint(new THREE.ConeGeometry(0.07, 0.2, 5).translate(0.02, 0.3, 0), '#e5484d'),
   ])
   const core = join([
     tint(new THREE.IcosahedronGeometry(0.22, 0), '#f4a6ff'),
     tint(new THREE.TorusGeometry(0.3, 0.04, 5, 12), '#ffd166'),
     tint(new THREE.TorusGeometry(0.3, 0.04, 5, 12).rotateX(Math.PI / 2), '#ffd166'),
   ])
-  return [can, gear, wire, pipe, bottle, bucket, drum, tank, sBlock, cBlock, pBlock, lCell, gearPart, circuit, battery, core]
+  return [can, gear, wire, pipe, bottle, bucket, drum, tank, sBlock, cBlock, pBlock, lCell, gearPart, circuit, molotov, core]
 }
 
 // ------------------------------------------------------------------ particles
@@ -606,7 +608,9 @@ export async function createWorld(canvas, onProgress) {
     if (d.kind === 'dealer') {
       v.body = stalls[d.mat]; v.body.position.set(d.x, 0, d.z); v.g.add(v.body)
     } else if (d.proc) {
-      v.body = d.kind === 'furnace' || d.kind === 'decL' || d.kind === 'depot' ? models[MODEL_OF[d.kind]].pivot.clone(true) : tintClone('decomposer', new THREE.Color(MAT_COLORS[d.mat]).lerp(new THREE.Color('#ffffff'), 0.6))
+      const V = VARIANT[d.kind]
+      v.body = V ? tintClone(MODEL_OF[d.kind], V.tint, V.em) : d.kind === 'furnace' || d.kind === 'decL' || d.kind === 'depot' ? models[MODEL_OF[d.kind]].pivot.clone(true) : tintClone('decomposer', new THREE.Color(MAT_COLORS[d.mat]).lerp(new THREE.Color('#ffffff'), 0.6))
+      v.base = V ? V.scale : 1
       v.body.position.set(d.x, 0, d.z); v.g.add(v.body)
     } else if (S.mover) {
       const round = d.kind === 'drone'
@@ -950,12 +954,25 @@ export async function createWorld(canvas, onProgress) {
           e.idxs.forEach((j, k) => { if (k % step === 0) throwDebris(M, j, from, 0.8); removeInstance(M, j) })
           if (M.remaining === 0) { for (const m of pileMesh[M.i]) m.visible = false }
         }
-        explosion(e.x, e.z, 5)
-        audio.sfx('explosion', near(sim, e.x, e.z, 40) ? 0.8 : 0.35, 0)
+        if (e.molotov) {
+          // a smaller, fierier burst that keeps burning for a moment
+          explosion(e.x, e.z, 2.5)
+          for (let i = 0; i < 50; i++) { const a = Math.random() * 6.28; const u = Math.random() * 2.5; sparks.spawn(e.x + Math.cos(a) * u, 0.4, e.z + Math.sin(a) * u, Math.cos(a) * 2, 3 + Math.random() * 4, Math.sin(a) * 2, 0.8 + Math.random() * 0.6, 1.4, 0.3, '#ffd27a', '#ff4a14', 0.9, -1, 0.5) }
+          audio.sfx('explosion', near(sim, e.x, e.z, 40) ? 0.6 : 0.25, 0)
+        } else {
+          explosion(e.x, e.z, 5)
+          audio.sfx('explosion', near(sim, e.x, e.z, 40) ? 0.8 : 0.35, 0)
+        }
         break
       }
       case 'droneLoad': { const p = e.node; if (Math.random() < 0.5) sparkle(p.x, 2.2, p.z, '#7ddc8a', 3, 1.5); break }
       case 'extract': { const H = e.from; fly(e.item, from.set(H.x, 2.4, H.z), () => tmpP.set(e.node.x, 1.4, e.node.z), 0.35, 1.2); break }
+      case 'molotovThrow': {
+        flyers.push({ type: 14, fx: e.fx, fy: 1.6, fz: e.fz, target: () => tmpP.set(e.x, 0.6, e.z), t: 0, dur: e.dur, h: 4.5, rot: 0, trail: true })
+        audio.sfx('give', 1, 0.05)
+        break
+      }
+      case 'disposed': { const p = e.node; puff(p.x, 2.6, p.z, '#4a3c34', 4, 0.8); break }
       case 'crafted': { const p = e.node; sparkle(p.x, 2.4, p.z, devColor(p), 8, 2.5); puff(p.x, 2.2, p.z, '#efe6d2', 3, 1); if (near(sim, p.x, p.z, 14)) audio.sfx('place', 0.35, 0.2); break }
       case 'jam': { const p = e.node; sparkle(p.x, 2, p.z, '#ffd166', 40, 6); audio.sfx('notice', 1); break }
       case 'courier': audio.sfx('notice', 1); break
@@ -1044,7 +1061,9 @@ export async function createWorld(canvas, onProgress) {
       const showLink = opts.links === 'all' || opts.selected === d
       if (d.proc) {
         const j = d.kind === 'dealer' ? 0 : v.kick * 0.1
-        v.body.scale.set(pop * (1 + j * Math.sin(time * 60)), pop * (1 - j * Math.sin(time * 60)), pop * (1 + j * Math.sin(time * 60)))
+        const b0 = (v.base || 1) * pop
+        v.body.scale.set(b0 * (1 + j * Math.sin(time * 60)), b0 * (1 - j * Math.sin(time * 60)), b0 * (1 + j * Math.sin(time * 60)))
+        if (d.dispose && d.buf.length && Math.random() < dt * 8) smoke.spawn(d.x + 0.3, 2.8, d.z - 0.2, (Math.random() - 0.5) * 0.4, 1.4, (Math.random() - 0.5) * 0.4, 2, 0.5, 1.6, '#3a2c2c', '#6a5a52', 0.5, -0.2, 0.4)
         const n = Math.min(8, d.buf.length)
         for (let i = 0; i < n; i++) { dropPoint(d, tmpP, i); dynPush(d.buf[i], tmpP.x, tmpP.y + (i === 0 ? Math.abs(Math.sin(time * 10)) * 0.12 : 0), tmpP.z, 0, i * 1.9, 0, 0.7) }
         if (d.kind === 'furnace' && d.buf.length && Math.random() < dt * 14) smoke.spawn(d.x + 0.9, 4.4, d.z - 0.3, (Math.random() - 0.5) * 0.4, 1.6, (Math.random() - 0.5) * 0.4, 2.2, 0.5, 1.6, '#6a625c', '#9a928a', 0.45, -0.2, 0.4)

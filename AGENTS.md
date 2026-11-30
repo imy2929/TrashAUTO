@@ -17,6 +17,10 @@
   super robo vac 48 at twice the speed. No battery. Oil cannot be held by hand; only the refinery makes oil cans; gear = silver block +
   oil can, circuit = silver block + plastic block + oil can, core = gear + circuit. Gears / circuits pay for super jet boots, the big
   vacuum pack, the advanced hopper, the big crane and the long-range launcher.
+- Oil is never stocked (owner, 2026-11-30): depots do not take oil cans, spilled / credited oil is lost, the furnace yields no oil.
+  Surplus oil goes to the oil disposal plant (`disposer`: oil junk + oil cans, holds 10, one per 4 s, drone tier last).
+  Assemblers also make molotovs from 2 oil cans; depots stock them in slot 6; R (or the 🔥 touch button) throws one at the nearest
+  open mountain within 14 m and blows 30 items away (`throwMolotov`, a small blast without materials).
 - Robo vacs move on to the nearest open mountain by themselves when theirs runs out of what they collect.
 - Prefer more kinds of devices and visible spectacle (belts, cranes, flying junk, blasts) over menus and numbers.
 
@@ -69,10 +73,10 @@
   - Blasting drum: removes 160 items of a mountain without giving materials. Jet boots, vacuum and turbo are upgrades.
 - Stages (`sim.stage`): 1 = mountain 1 only; 2 = mountains 2-4 (grp 1); 3 = mountains 5-10 (grp 2). Locked mountains are invisible, have no
   collision and block building on their footprint (`why_locked`). Clearing a mountain pays a bonus.
-- Stock `sim.mats` has 8 slots: silver, copper, plastic, oil (#c9a227 amber; drums are black with amber bands), then goods (gear, circuit, unused slot 6 = the removed battery, core). Item categories (`NC`=12): 0-3 junk by main
+- Stock `sim.mats` has 8 slots: silver, copper, plastic, oil (always 0; #c9a227 amber is still the oil colour), then goods (gear, circuit, molotov, core). Item categories (`NC`=12): 0-3 junk by main
   material, 4-7 goods, 8-11 blocks. `acc` of every inlet is per category; the player and collectors only pick oil junk once something accepts it.
 - Production line (stage 3, floor only): Press (4 junk -> silver or plastic block), Refinery (`decL`, a machine: oil junk -> oil can; model recoloured
-  amber), Assembler (gear / circuit / core as above), Depot (goods -> stock; oil cans -> 4 oil in stock). Presses and assemblers hand results to their destination
+  amber), Assembler (gear / circuit / core / molotov), Depot (goods -> stock), Oil disposal plant (anywhere, not only on the floor). Presses and assemblers hand results to their destination
   (`to`) within 18 m. Goods pay for omni vac, furnace and turbo (`BUILDS` costs 4-7). A belt that mixes items can deadlock a machine: that is intended.
 - The treasure is deep in mountain 10. Picked by hand / vacuum: found at once. Picked by a machine: a dealer notices and brings it
   (also after 30 s in transit, so it cannot get lost).
@@ -80,14 +84,14 @@
 ## Notes for later work
 - `node tools/simtest.mjs --units` checks belts, hoppers, launchers, drones, blasting, save / load, the unlock stages, oil, drones, anchored devices, robo vac moves and the production line;
   without flags a bot plays the whole game, now with a drone-served line (2 presses, 2 refineries, 2 assemblers, depot) and super robo vacs
-  (about 49 min; `--lazy`, never rearranging, about 56 min). `--late` logs the late-game devices. Run both after changing rules or costs.
+  and up to 3 disposal plants (about 50 min; `--lazy`, never rearranging, about 64 min). `--late` logs the late-game devices. Run both after changing rules or costs.
 - Models: sources are Palcade assets; finished with `blender -b --python tools/finish_glb.py -- in.glb out.glb` (AO + convex edge bake into base colour,
   1K JPEG textures, double sided; `--rigged` keeps skeleton and clips and only resizes textures). `MODELS` in js/world.js turns each
   model with `yaw` so its front faces +Z (crane 0, launcher PI, most Tripo props -PI/2, carrier PI/2).
 - Piles are one InstancedMesh per mountain and item type (culled per mountain, fewer instances when far); removed items are zero-scaled;
   `layout(M)` lays the remaining ones out again when the pile has shrunk by more than about 1.4%.
 - Save format `v: 4` (8 stock slots, upgrades bt2 / pk2, devices with positions, filters, recipes and destinations by index). Older saves are ignored.
-- The oil extractor has no model of its own (generation credits were 0): it is the press model tinted amber (`VARIANT` in world.js);
+- The oil extractor and the disposal plant have no models of their own (generation credits were 0): tinted press / furnace (`VARIANT` in world.js);
   big crane, long-range launcher and advanced hopper are tinted, scaled copies too.
 - Overlays: `#confirm` (start over?) must stay above `#title` (z-index 30) and the pause menu; it has z-index 45.
 - When the save format version changes, bump both `toSave` (`v`) in sim.js and the check in main.js (`data.v === ...`).

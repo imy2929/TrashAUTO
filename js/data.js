@@ -1,13 +1,13 @@
 // Constants shared by the simulation, the renderer and the UI. No three.js here (also used by node tests).
 
-// Stock slots (sim.mats): 0 silver, 1 copper, 2 plastic, 3 oil (junk materials), 4 gear, 5 circuit, 6 (unused, was battery), 7 core (goods).
+// Stock slots (sim.mats): 0 silver, 1 copper, 2 plastic, 3 oil (junk materials), 4 gear, 5 circuit, 6 molotov (thrown with R), 7 core (goods). Oil is never stocked (slot 3 stays 0).
 export const NM = 4   // junk materials
 export const NS = 8   // stock slots
 export const NC = 12  // item categories: 0-3 junk by main material, 4-7 goods, 8-11 blocks (8 + material)
 export const MAT_IDS = ['silver', 'copper', 'plastic', 'oil']
 export const MAT_COLORS = ['#c3ccd6', '#c8703a', '#35b8ac', '#c9a227']
 export const CAT_COLORS = [...MAT_COLORS, '#ffd166', '#7ddc8a', '#ffe14d', '#f4a6ff', ...MAT_COLORS]
-export const GOOD_ICONS = ['⚙', '▦', '▮', '◆']
+export const GOOD_ICONS = ['⚙', '▦', '🔥', '◆']
 export const AUTO = -1   // destination of an auto carrier: it chooses the best place for every item
 
 // y = [silver, copper, plastic, oil] one item gives. mat = its category (see NC).
@@ -26,7 +26,7 @@ export const ITEM_TYPES = [
   { id: 'oilCell', mat: 11, y: [0, 0, 0, 4] },
   { id: 'gearPart', mat: 4, y: [0, 0, 0, 0] },    // made by assemblers
   { id: 'circuit', mat: 5, y: [0, 0, 0, 0] },
-  { id: 'unused', mat: 6, y: [0, 0, 0, 0] },      // the battery was removed (2026-11-30); the slot stays so indices do not move
+  { id: 'molotov', mat: 6, y: [0, 0, 0, 0] },     // made from oil cans by assemblers, stocked for the player (R throws it)
   { id: 'core', mat: 7, y: [0, 0, 0, 0] },
 ]
 export const TREASURE = 99   // the ring: not an index into ITEM_TYPES
@@ -40,6 +40,7 @@ export const ASM_RECIPES = [
   { id: 'gear', in: [[8, 1], [11, 1]], out: 12, time: 3 },              // silver + oil
   { id: 'circuit', in: [[8, 1], [10, 1], [11, 1]], out: 13, time: 3.5 }, // silver + plastic + oil
   { id: 'core', in: [[4, 1], [5, 1]], out: 15, time: 5 },               // gear + circuit
+  { id: 'molotov', in: [[11, 2]], out: 14, time: 3 },                   // oil only
 ]
 export const recipesOf = (kind) => (kind === 'press' ? PRESS_RECIPES : kind === 'decL' ? REFINERY_RECIPES : ASM_RECIPES)
 export const isCrane = (d) => d.kind === 'crane' || d.kind === 'bigCrane'
@@ -49,7 +50,7 @@ export const isHopper = (d) => d.kind === 'hopper' || d.kind === 'hopper2'
 /** The colour that stands for a device (links, rings, labels). */
 export function devColor(d) {
   if (d.kind === 'press') return MAT_COLORS[PRESS_RECIPES[d.recipe].in[0][0]] || '#ffd166'
-  if (d.kind === 'decL' || d.kind === 'extractor') return MAT_COLORS[3]
+  if (d.kind === 'decL' || d.kind === 'extractor' || d.kind === 'disposer') return MAT_COLORS[3]
   if (d.kind === 'assembler') return '#ffd166'
   if (d.kind === 'depot') return '#7ddc8a'
   const a = d.proc ? [0, 1, 2, 3].map((m) => d.mat < 0 || d.mat === m) : d.filter
@@ -97,6 +98,7 @@ export const SPEC = {
   decP: { proc: 1, mat: 2, rate: 0.4, cap: 30, zone: 2.3, solid: 1.4, r: 1.9, floor: 1, front: 2.7 },
   decL: { mach: 1, cap: 30, zone: 2.4, solid: 1.5, r: 2.1, floor: 1, front: 2.9, reach: 18 },
   extractor: { cap: 12, rate: 0.35, near: 4.5, r: 1.5, solid: 1.0 },
+  disposer: { proc: 1, dispose: 1, mat: -3, rate: 4, cap: 10, zone: 2.3, solid: 1.4, r: 2.0, front: 2.6 },   // destroys surplus oil, slowly
   depot: { proc: 1, goods: 1, mat: -2, rate: 0.2, cap: 40, zone: 2.4, solid: 1.5, r: 2.1, floor: 1, front: 2.8 },
   press: { mach: 1, cap: 36, zone: 2.3, solid: 1.5, r: 2.1, floor: 1, front: 2.8, reach: 18 },
   assembler: { mach: 1, cap: 40, zone: 2.4, solid: 1.6, r: 2.3, floor: 1, front: 3.0, reach: 18 },
@@ -115,6 +117,7 @@ export const SPEC = {
   omniVac: { mobile: 1, vcap: 48, speed: 13, rate: 16, r: 1.1 },      // super robo vac: twice the capacity and speed
 }
 export const BLAST = { fuse: 3, n: 160, near: 3.5 }
+export const MOLOTOV = { n: 30, reach: 14, flight: 0.9 }
 export const BELT_COST = { base: 4, perM: 0.8 }
 export const CLEAR_BONUS = 0.08   // of the mountain's item count, in the three first materials
 export const UNLOCK_AT = 0.05    // a mountain counts as cleared for opening the next ones when at most this share is left
@@ -140,6 +143,7 @@ export const BUILDS = [
   { id: 'drone', max: 8, cost: C(110, 90, 150), grow: 1.3, place: 'spot', req: ['cannon', 1] },
   // the production line: opens with the last mountains
   { id: 'decL', max: 4, cost: C(40, 50, 50), grow: 1.6, place: 'spot', stage: 3 },
+  { id: 'disposer', max: 4, cost: C(50, 50, 40), grow: 1.3, place: 'spot', stage: 3, req: ['decL', 1] },
   { id: 'extractor', max: 6, cost: C(40, 40, 30), grow: 1.25, place: 'spot', stage: 3, req: ['hopper', 1] },
   { id: 'press', max: 8, cost: C(50, 60, 50), grow: 1.25, place: 'spot', stage: 3 },
   { id: 'assembler', max: 8, cost: C(70, 90, 70), grow: 1.3, place: 'spot', stage: 3, req: ['press', 1] },
@@ -151,8 +155,8 @@ export const BUILDS = [
   { id: 'boots2', max: 1, cost: C(80, 80, 80, 0, 6, 4), place: 'none', stage: 3, req: ['assembler', 1] },
   { id: 'pack2', max: 1, cost: C(80, 80, 80, 0, 4, 6), place: 'none', stage: 3, req: ['assembler', 1] },
   { id: 'omniVac', max: 6, cost: C(220, 220, 280, 0, 4, 2), grow: 1.35, place: 'none', req: ['autoCarrier', 1] },
-  { id: 'furnace', max: 2, cost: C(500, 500, 500, 40, 0, 4, 0, 2), grow: 2.5, place: 'spot', req: ['omniVac', 1] },
-  { id: 'turbo', max: 5, cost: C(250, 250, 250, 30, 3, 3, 0, 0), grow: 2, place: 'none', req: ['furnace', 1] },
+  { id: 'furnace', max: 2, cost: C(500, 500, 500, 0, 0, 4, 0, 2), grow: 2.5, place: 'spot', req: ['omniVac', 1] },
+  { id: 'turbo', max: 5, cost: C(250, 250, 250, 0, 3, 3, 0, 0), grow: 2, place: 'none', req: ['furnace', 1] },
 ]
 
 export const TURBO_STEP = 0.3   // every turbo level makes robots and machines this much faster

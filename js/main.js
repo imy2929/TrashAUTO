@@ -1,7 +1,7 @@
 // Boot, Palcade SDK, input, placing and wiring devices, the frame loop, the opening, saving and the ending.
 import { messages } from './i18n.js'
 import {
-  createSim, step, build, buildCost, canPlace, canTarget, canAfford, setTo, setFilter, setMountain, setRecipe, moveDev, removeDev,
+  createSim, step, build, throwMolotov, buildCost, canPlace, canTarget, canAfford, setTo, setFilter, setMountain, setRecipe, moveDev, removeDev,
   inletAt, isInlet, distToDev, toSave, nearButton, mountainEmpty, beltCost,
 } from './sim.js'
 import { createWorld } from './world.js'
@@ -202,6 +202,7 @@ addEventListener('keydown', (e) => {
   if (mode === 'play' || mode === 'pause') {
     if (e.code === 'KeyB' && mode === 'play') { endTool(); ui.openPanel('build', undefined, sim); audio.sfx('click', 1) }
     if (e.code === 'KeyV' && mode === 'play') { endTool(); ui.openPanel('manage', undefined, sim); audio.sfx('click', 1) }
+    if (e.code === 'KeyR' && mode === 'play' && !tool) fireMolotov()
     if (e.code === 'KeyF' && mode === 'play' && !tool) { if (selected) select(null); else { const d = nearDevice(); if (d) select(d) } }
     if (e.code === 'Escape' || e.code === 'KeyP') { if (mode === 'play' && ui.panelOpen && e.code === 'Escape') { ui.closePanels(); selected = null; world.cam.focus = null } else togglePause() }
   }
@@ -279,6 +280,10 @@ function readInput() {
 }
 
 // ------------------------------------------------------------------ buttons
+function fireMolotov() {
+  const why = throwMolotov(sim)
+  if (why) { ui.toast('toast_' + why, undefined, 'bad'); audio.sfx('error', 0.7) }
+}
 function toggleMute() { audio.setMuted(!audio.muted); $('#btn-mute').classList.toggle('muted', audio.muted) }
 function togglePause(on) {
   if (mode !== 'play' && mode !== 'pause') return
@@ -310,6 +315,7 @@ click('#btn-treasure-ok', () => { ui.show('#treasure', false); mode = 'play'; au
 click('#btn-skip', () => { if (ending && !ending.done) ending.skip = true })
 click('#btn-again', () => { ui.show('#result', false); beginGame(null) })
 click('#btn-tool-cancel', () => cancelTool())
+click('#btn-fire', () => { if (mode === 'play' && !tool) fireMolotov() })
 click('#btn-intro-next', () => nextStory())
 click('#btn-intro-skip', () => endStory())
 for (const b of document.querySelectorAll('[data-close]')) b.addEventListener('click', () => { ui.closePanels(); selected = null; if (world) world.cam.focus = null; audio.sfx('click', 1) })
@@ -600,6 +606,7 @@ function frame(now) {
   const showAll = !!tool || ui.state.build || ui.state.manage
   world.update(sim, mode === 'pause' ? 0 : cinematic ? simDt : dt, { cinematic, audio, links: mode === 'play' && showAll ? 'all' : 'none', selected: mode === 'play' ? selected : null, preview, marks })
   world.render()
+  { const fb = document.getElementById('btn-fire'); const n = sim.mats[6] | 0; if (fb.dataset.n !== String(n)) { fb.dataset.n = n; fb.textContent = '🔥 ' + n } fb.classList.toggle('hidden', !(mode === 'play' && (n > 0 || sim.stage >= 3))) }
   ui.update(sim, world, dt, mode === 'play' || mode === 'pause' || mode === 'modal' || mode === 'flyover', mode !== 'flyover')
 }
 function updateEndingWalkOnly(dt) {

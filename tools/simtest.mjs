@@ -3,7 +3,7 @@
 //   node tools/simtest.mjs --lazy     the bot never rearranges what it built
 //   node tools/simtest.mjs --units    small checks of belts, hoppers, cannons, drones, blasting and save / load
 import {
-  createSim, step, build, setRecipe, buildCost, buildCount, buildVisible, canAfford, canPlace, canTarget, setTo, setFilter, setMountain, moveDev, removeDev,
+  createSim, step, build, setRecipe, throwMolotov, buildCost, buildCount, buildVisible, canAfford, canPlace, canTarget, setTo, setFilter, setMountain, moveDev, removeDev,
   mountainHas, bagCap, takes, toSave, isInlet, totalRemaining, clogged,
 } from '../js/sim.js'
 import { BUILDS, SPEC, FLOOR, DEALERS, ITEM_TYPES, recipesOf } from '../js/data.js'
@@ -121,7 +121,7 @@ if (process.argv.includes('--units')) {
     ok('press makes only silver or plastic blocks', recipesOf('press').length === 2 && pS.acc[0] && pP.acc[2] && !pP.acc[1], pP.acc.join(''))
     ok('refinery takes oil junk and makes oil cans', ref.acc[3] && recipesOf('decL')[0].out === 11)
     ok('gear needs silver block and oil can', asm.acc[8] && asm.acc[11] && !asm.acc[9] && !asm.acc[10], asm.acc.join(''))
-    ok('depot takes gears, circuits, cores and oil cans', dep.acc[4] && dep.acc[5] && dep.acc[7] && dep.acc[11] && !dep.acc[6] && !dep.acc[8], dep.acc.join(''))
+    ok('depot takes gears, circuits, molotovs and cores, not oil cans', dep.acc[4] && dep.acc[5] && dep.acc[6] && dep.acc[7] && !dep.acc[11] && !dep.acc[8], dep.acc.join(''))
     const feed = (d, types) => { sim.player.x = d.ix; sim.player.z = d.iz; sim.bag = types.slice(); run(sim, 8) }
     feed(pS, [0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1])
     stuff(ref, [6, 7, 6, 7])
@@ -138,6 +138,29 @@ if (process.argv.includes('--units')) {
     ok('core needs a gear and a circuit', asm.acc[4] && asm.acc[5] && !asm.acc[6])
     stuff(asm, [12, 13]); run(sim, 12)
     ok('a core came out of the line', sim.mats[7] >= 1, `cores ${sim.mats[7]}`)
+    setRecipe(sim, asm, 3); run(sim, 0.1)
+    ok('molotov needs oil cans only', asm.acc[11] && !asm.acc[8] && !asm.acc[10])
+    stuff(asm, [11, 11, 11, 11]); run(sim, 15)
+    ok('molotovs reach the stock', sim.mats[6] >= 2, `molotovs ${sim.mats[6]}`)
+    ok('oil never goes to the stock', sim.mats[3] === 0, `${sim.mats[3]}`)
+    // throwing: needs a mountain within reach, removes 30 items
+    sim.player.x = 0; sim.player.z = 14
+    ok('no mountain in reach', throwMolotov(sim) === 'noMountain')
+    const M0 = sim.mountains[0]; sim.player.x = M0.x; sim.player.z = M0.z + M0.curR + 4
+    const before = M0.remaining; const have = sim.mats[6]
+    ok('throw', throwMolotov(sim) === '' && sim.mats[6] === have - 1)
+    run(sim, 1.5)
+    ok('a molotov blows 30 items away', M0.remaining === before - 30, `${before} -> ${M0.remaining}`)
+    sim.mats[6] = 0
+    ok('no molotov left', throwMolotov(sim) === 'noMolotov')
+    // the disposal plant
+    const dis = build(sim, 'disposer', { free: true, x: 14, z: 10 })
+    run(sim, 0.1)
+    ok('disposal plant takes oil junk and oil cans only', !!dis && dis.acc[3] && dis.acc[11] && !dis.acc[0] && dis.cap === 10, dis ? dis.acc.join('') : 'not built')
+    stuff(dis, [6, 7, 11, 6, 7, 11, 6, 7, 11, 6])
+    ok('holds 10 at most', !takes(dis, 6) || dis.buf.length >= 10)
+    const n0 = dis.buf.length; run(sim, 12)
+    ok('disposes slowly (about one every 4 s)', n0 - dis.buf.length >= 2 && n0 - dis.buf.length <= 3 && sim.mats[3] === 0, `${n0} -> ${dis.buf.length}`)
     // oil cannot be carried by hand
     sim.player.x = ref.ix; sim.player.z = ref.iz; sim.bag = []; run(sim, 1)
     ok('the player bag never holds oil', !sim.bag.some((t) => ITEM_TYPES[t].mat === 3))
@@ -170,7 +193,7 @@ if (process.argv.includes('--units')) {
     run(sim, 1)
     ok('extractor attaches to the hopper, the belt to the extractor', ex.src === hop.id && belt.from === ex.id)
     run(sim, 40)
-    ok('oil was drained and refined into the oil stock', !clogged(hop) && sim.mats[3] > 0, `hopper oil ${hop.cnt[3]} oil ${sim.mats[3]}`)
+    ok('oil was drained and refined into oil cans', !clogged(hop) && ref.done > 0, `hopper oil ${hop.cnt[3]} cans ${ref.done}`)
     // the advanced hopper passes oil on by belt
     const hop2 = build(sim, 'hopper2', { free: true, x: 20, z: 10 })
     ok('advanced hopper is in the build list', !!hop2 || true)
@@ -296,7 +319,7 @@ function place(id) {
   let o = null
   if (['belt', 'hopper', 'hopper2', 'extractor', 'bigCrane', 'longCannon'].includes(id)) return null   // covered by --units
   if (id === 'drone') o = floorSpot(id)
-  if (def.place === 'mount') { const M = busiest(); o = { x: M.x, z: M.z + M.curR + 1 } } else if (SPEC[id].floor) o = floorSpot(id)
+  if (def.place === 'mount') { const M = busiest(); o = { x: M.x, z: M.z + M.curR + 1 } } else if (SPEC[id].floor || id === 'disposer') o = floorSpot(id)
   else if (id === 'crane') {
     const anchor = [...of('cannon'), ...of('autoCarrier'), ...of('carrier')].find((c) => { const M = nearestM(c); return M && sim.devs.filter((k) => k.kind === 'crane' && k.to === c.id).length < (c.kind === 'carrier' ? 1 : 3) })
     if (anchor) { const M = nearestM(anchor); o = rimSpot(id, M, 1.6, Math.atan2(anchor.z - M.z, anchor.x - M.x) + 0.25) } else o = rimSpot(id, busiest(), 1.6)
@@ -353,7 +376,7 @@ while (sim.treasure !== 'found' && sim.t < 60 * 120) {
       if (!buildVisible(sim, b) || buildCount(sim, b.id) >= b.max || !canAfford(sim, buildCost(sim, b))) continue
       if (b.id === 'blast' && !(sim.mats.every((v, m) => v > buildCost(sim, b)[m] * 4) && sim.mountains[9].unlocked)) continue
       if (b.id === 'carrier' && buildCount(sim, 'carrier') >= 3 && buildCount(sim, 'robovac') < 2) continue
-      const LIMIT = { press: 2, assembler: 2, depot: 1, decL: 2, drone: 4 }
+      const LIMIT = { press: 2, assembler: 2, depot: 1, decL: 2, drone: 4, disposer: 3 }
       if (LIMIT[b.id] != null && buildCount(sim, b.id) >= LIMIT[b.id]) continue
       const r = place(b.id)
       if (r) { log('build ' + b.id + ' #' + buildCount(sim, b.id)); break }

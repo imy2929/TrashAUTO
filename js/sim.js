@@ -7,7 +7,7 @@
 import {
   ITEM_TYPES, TREASURE, MOUNTAINS, DEALERS, FLOOR, SPAWN, BOUNDS, BUTTON_POS, WORKBENCH, AUTO,
   SPEC, PLAYER, BUILDS, TURBO_STEP, BLAST, BELT_COST, CLEAR_BONUS, UNLOCK_AT, profile, wobble,
-  NM, NS, NC, JUNK_TYPES, recipesOf, isCrane, isCannon, isHopper,
+  NM, NS, NC, JUNK_TYPES, recipesOf, isCrane, isCannon, isHopper, MOLOTOV,
 } from './data.js'
 
 const MAT = ITEM_TYPES.map((t) => t.mat)
@@ -151,7 +151,7 @@ function addDev(sim, kind, x, z, o = {}) {
   const d = {
     id: sim.nextId++, kind, no: no + 1, x, z, ix: x, iz: z, zone: S.zone || 0, cap: S.cap || 0,
     buf: [], cnt: new Array(NC).fill(0), inc: 0, to: 0, filter: [1, 1, 1, 1], acc: new Array(NC).fill(0), util: 0, reason: 'idle', paid: new Array(NS).fill(0),
-    proc: !!S.proc, goods: !!S.goods, mach: !!S.mach, mobile: !!S.mobile, mat: S.mat ?? -1, prog: 0, done: 0, dir: 0,
+    proc: !!S.proc, goods: !!S.goods, dispose: !!S.dispose, mach: !!S.mach, mobile: !!S.mobile, mat: S.mat ?? -1, prog: 0, done: 0, dir: 0,
   }
   if (S.mach) { d.recipe = 0; d.obuf = []; d.crafting = false; d.giveT = 0 }
   if (kind === 'dealer') { d.mat = o.mat; d.ix = DEALERS[o.mat].ix; d.iz = DEALERS[o.mat].iz; d.fixed = true } else if (S.front) d.iz = z + S.front
@@ -215,7 +215,8 @@ function refreshAccepts(sim) {
     if (d.to > 0 && !sim.byId.has(d.to)) d.to = 0
     const a = new Array(NC).fill(0)
     if (d.proc) {
-      if (d.goods) { for (let c = 4; c < 8; c++) a[c] = c !== 6 ? 1 : 0; a[11] = 1 }
+      if (d.goods) for (let c = 4; c < 8; c++) a[c] = 1   // gears, circuits, molotovs, cores (no oil cans)
+      else if (d.dispose) { a[3] = 1; a[11] = 1 }        // oil junk and oil cans
       else if (d.mat < 0) for (let c = 0; c < NM; c++) a[c] = 1
       else a[d.mat] = 1
     } else if (d.mach) for (const [c] of recipesOf(d.kind)[d.recipe].in) a[c] = 1
@@ -270,7 +271,7 @@ function spill(sim, type, x, z) {
   if (type === TREASURE) { if (sim.treasure !== 'found') startCourier(sim, 1); return }
   const it = ITEM_TYPES[type]; const y = [0, 0, 0, 0]
   const sm = it.mat < NM ? it.mat : it.mat >= 8 ? it.mat - 8 : -1   // junk and blocks sell for half of what is in them
-  if (sm >= 0) { y[sm] = Math.floor(it.y[sm] / 2); sim.mats[sm] += y[sm] } else sim.mats[it.mat] += 1   // goods are given back
+  if (sm === 3) { /* oil is never stocked: it is simply lost */ } else if (sm >= 0) { y[sm] = Math.floor(it.y[sm] / 2); sim.mats[sm] += y[sm] } else sim.mats[it.mat] += 1   // goods are given back
   emit(sim, { type: 'spill', x, z, item: type, y })
 }
 
@@ -500,7 +501,7 @@ function yieldOf(p, type) {
   const y = ITEM_TYPES[type].y
   if (p.kind === 'dealer') return [0, 1, 2, 3].map((m) => (m === p.mat ? Math.floor(y[m] * 0.5) : 0))
   if (p.mat >= 0) return [0, 1, 2, 3].map((m) => (m === p.mat ? y[m] : 0))
-  return y.slice()
+  return [y[0], y[1], y[2], 0]   // oil is never stocked
 }
 
 function startCourier(sim, dealer) {
@@ -527,11 +528,11 @@ function stepProc(sim, p, dt) {
       continue
     }
     sim.stats.processed++
+    if (p.dispose) { emit(sim, { type: 'disposed', node: p, item: t }); continue }
     const y = yieldOf(p, t)
     for (let m = 0; m < NM; m++) sim.mats[m] += y[m]
     const good = p.goods ? MAT[t] : -1
-    if (good === 11) sim.mats[3] += 4   // an oil can in the depot goes to the oil stock
-    else if (good >= 4) { sim.mats[good]++; sim.stats.goods++ }
+    if (good >= 4 && good < 8) { sim.mats[good]++; sim.stats.goods++ }
     emit(sim, { type: 'processed', node: p, item: t, y, good })
   }
 }
@@ -605,7 +606,7 @@ function bestProc(sim, type, x, z) {
   const m = MAT[type]
   for (const p of sim.devs) {
     if (!(p.proc || p.mach) || !p.acc[m]) continue
-    const tier = p.kind === 'furnace' ? 0 : p.kind === 'dealer' ? 2 : p.mach ? 3 : 1   // machines last: a press only gets junk when nothing else wants it
+    const tier = p.kind === 'furnace' ? 0 : p.kind === 'dealer' ? 2 : p.mach ? 3 : p.dispose ? 4 : 1   // machines last: a press only gets junk when nothing else wants it
     const load = (p.buf.length + p.inc) / p.cap
     const s = tier * 1000 + (load > 0.85 || !room(p, type) ? 1500 : load * 200) + hyp(p.ix - x, p.iz - z)
     if (s < bs) { bs = s; best = p }
@@ -720,7 +721,7 @@ function pickups(sim) {
 }
 /** Places a drone may deliver to: everything that turns items into something (dealers, decomposers, machines, depots). */
 const isConsumer = (d) => d.proc || d.mach
-function tierOf(T) { return T.mach ? 0 : T.kind === 'furnace' || T.kind === 'depot' ? 1 : T.kind === 'dealer' ? 3 : 1 }
+function tierOf(T) { return T.mach ? 0 : T.kind === 'furnace' || T.kind === 'depot' ? 1 : T.kind === 'dealer' ? 3 : T.dispose ? 6 : 1 }   // the disposer only gets what nobody else wants
 const droneTakes = (d, t) => t !== TREASURE && (MAT[t] >= NM || d.filter[MAT[t]])
 
 /** The best job for a drone at (x, z): which item to fetch where and bring where. */
@@ -1115,11 +1116,11 @@ function stepBlasts(sim, dt) {
         cand.push([da * 0.12 + M.jit[j], j])
       }
       cand.sort((p, q) => p[0] - q[0])
-      const k = Math.min(BLAST.n, cand.length)
+      const k = Math.min(b.n || BLAST.n, cand.length)
       for (let q = 0; q < k; q++) { const j = cand[q][1]; takeOff(M, j); idxs.push(j) }
       sim.stats.blasted += k
     }
-    emit(sim, { type: 'blast', m: b.m, idxs, x: b.x, z: b.z })
+    emit(sim, { type: 'blast', m: b.m, idxs, x: b.x, z: b.z, molotov: !!b.molotov })
     if (M) afterRemoval(sim, M)
   }
 }
@@ -1155,6 +1156,26 @@ function foundTreasure(sim, how) {
   sim.phase = 'found'
   sim.courier.state = sim.courier.active ? 'return' : 'idle'
   emit(sim, { type: 'treasure', how })
+}
+
+/** Throws a molotov at the nearest open mountain within reach. Returns '' or why it could not. */
+export function throwMolotov(sim) {
+  if (sim.mats[6] <= 0) return 'noMolotov'
+  const P = sim.player
+  let best = null; let bd = MOLOTOV.reach
+  for (const M of sim.mountains) {
+    if (!M.unlocked || M.remaining <= 0) continue
+    const d = hyp(M.x - P.x, M.z - P.z) - M.curR
+    if (d < bd) { bd = d; best = M }
+  }
+  if (!best) return 'noMountain'
+  sim.mats[6]--
+  const a = Math.atan2(P.z - best.z, P.x - best.x)
+  const x = best.x + Math.cos(a) * best.curR * 0.6; const z = best.z + Math.sin(a) * best.curR * 0.6
+  sim.blasts.push({ x, z, m: best.i, t: MOLOTOV.flight, beep: 99, n: MOLOTOV.n, molotov: true })
+  P.dir = Math.atan2(best.x - P.x, best.z - P.z)
+  emit(sim, { type: 'molotovThrow', fx: P.x, fz: P.z, x, z, dur: MOLOTOV.flight })
+  return ''
 }
 
 export function bagCap(sim) { return sim.pack2 ? PLAYER.packCap : sim.vacuum ? PLAYER.vacCap : PLAYER.handCap }
@@ -1322,6 +1343,7 @@ export function toSave(sim) {
   const credit = (t) => {
     if (t === TREASURE) { transitTreasure = true; return }
     const it = ITEM_TYPES[t]; const sm = it.mat < NM ? it.mat : it.mat >= 8 ? it.mat - 8 : -1
+    if (sm === 3) return
     if (sm >= 0) mats[sm] += Math.floor(it.y[sm] / 2); else mats[it.mat] += 1
   }
   const index = new Map(); sim.devs.forEach((d, i) => index.set(d.id, i))

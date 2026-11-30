@@ -9,7 +9,7 @@ export function fmtTime(sec) {
   const s = Math.max(0, Math.floor(sec)); const m = Math.floor(s / 60)
   return `${m}:${String(s % 60).padStart(2, '0')}`
 }
-const ICON = { decS: 'decomposer', decC: 'decomposer', decP: 'decomposer', decL: 'refinery', autoCarrier: 'carrier', omniVac: 'robovac', bigCrane: 'crane', longCannon: 'cannon', hopper2: 'hopper', boots2: 'boots', pack2: 'vacuum', extractor: 'extractor' }
+const ICON = { disposer: 'disposer', decS: 'decomposer', decC: 'decomposer', decP: 'decomposer', decL: 'refinery', autoCarrier: 'carrier', omniVac: 'robovac', bigCrane: 'crane', longCannon: 'cannon', hopper2: 'hopper', boots2: 'boots', pack2: 'vacuum', extractor: 'extractor' }
 const GOLD = new Set(['autoCarrier', 'omniVac', 'bigCrane', 'longCannon', 'hopper2', 'boots2', 'pack2'])
 const DEC_MAT = { decS: 0, decC: 1, decP: 2, decL: 3 }
 const HINT = { carrier: 'carrier', autoCarrier: 'carrier', drone: 'carrier', belt: 'belt', hopper: 'hopper', hopper2: 'hopper2', extractor: 'extractor', crane: 'crane', bigCrane: 'crane', cannon: 'cannon', longCannon: 'cannon', robovac: 'vac', omniVac: 'vac', press: 'mach', assembler: 'mach' }
@@ -27,7 +27,7 @@ export function createUI(text, actions) {
   for (let m = 3; m < NS; m++) {
     const chip = el('div', 'mat extra hidden'); chip.dataset.m = m
     const icon = m === 3 ? el('i', 'ingot') : el('i', 'gicon', GOOD_ICONS[m - 4])
-    chip.append(icon, el('b', '', '0')); $('#mats').append(chip); matEls.push(chip)
+    chip.append(icon, el('b', '', '0')); if (m === 6) chip.append(el('kbd', 'rkey', 'R')); $('#mats').append(chip); matEls.push(chip)
   }
 
   // ---------------- names
@@ -303,7 +303,7 @@ export function createUI(text, actions) {
       body.textContent = ''; ddyn.length = 0
       $('#dev-name').textContent = devName(d)
       $('#panel-dev').style.setProperty('--c', colorOf(d))
-      const s = el('span', 'st'); const head = el('div', 'devhead'); head.append(s, el('span', 'hintline', t(d.kind === 'dealer' ? 'dev_dealer' : d.kind === 'depot' ? 'dev_hint_depot' : d.kind === 'drone' ? 'dev_hint_drone' : d.proc || (isInlet(d) && !HINT[d.kind]) ? 'dev_hint_proc' : 'dev_hint_' + HINT[d.kind])))
+      const s = el('span', 'st'); const head = el('div', 'devhead'); head.append(s, el('span', 'hintline', t(d.kind === 'dealer' ? 'dev_dealer' : d.kind === 'depot' ? 'dev_hint_depot' : d.kind === 'disposer' ? 'dev_hint_disposer' : d.kind === 'drone' ? 'dev_hint_drone' : d.proc || (isInlet(d) && !HINT[d.kind]) ? 'dev_hint_proc' : 'dev_hint_' + HINT[d.kind])))
       body.append(head)
       ddyn.push(() => setSt(s, d))
       const field = (name, ...nodes) => { const f = el('div', 'field'); f.append(el('span', 'fname', name)); const box = el('div', 'fbox'); box.append(...nodes); f.append(box); body.append(f); return f }
@@ -388,7 +388,7 @@ export function createUI(text, actions) {
       state.hudT = 0.1
       sim.mats.forEach((v, m) => {
         if (state.lastMats[m] !== v) { state.lastMats[m] = v; matEls[m].querySelector('b').textContent = String(v) }
-        if (m >= 3) matEls[m].classList.toggle('hidden', m === 6 || !(sim.stage >= 3 || v > 0))
+        if (m >= 3) matEls[m].classList.toggle('hidden', m === 3 || !(sim.stage >= 3 || v > 0))   // oil is never stocked
       })
       document.body.classList.toggle('has-goods', sim.stage >= 3 || sim.mats.slice(3).some((v) => v > 0))
       const gk = goalKey(sim)
