@@ -630,7 +630,7 @@ world.resize()
 world.attach(sim)
 world.showVacpack(false)
 if (lang === 'ja' || lang === 'en') { if (lang !== text.locale) text.setLocale(lang) }
-saved = data && data.v === 3 && Array.isArray(data.ms) && Array.isArray(data.devs) ? data : null
+saved = data && data.v === 4 && Array.isArray(data.ms) && Array.isArray(data.devs) ? data : null
 mode = 'title'
 ui.setLoading(1)
 ui.titleReady(!!saved)

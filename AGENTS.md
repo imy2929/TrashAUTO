@@ -89,6 +89,9 @@
 - Save format `v: 4` (8 stock slots, upgrades bt2 / pk2, devices with positions, filters, recipes and destinations by index). Older saves are ignored.
 - The oil extractor has no model of its own (generation credits were 0): it is the press model tinted amber (`VARIANT` in world.js);
   big crane, long-range launcher and advanced hopper are tinted, scaled copies too.
+- Overlays: `#confirm` (start over?) must stay above `#title` (z-index 30) and the pause menu; it has z-index 45.
+- When the save format version changes, bump both `toSave` (`v`) in sim.js and the check in main.js (`data.v === ...`).
+- Audio: master gain 1.9 into a limiter (Palcade measured the mix about 6 dB under -24 LUFS).
 - `window.__game` test hooks exist only on 127.0.0.1 / localhost (preview harness). Key presses reach the game only after a real click in its frame.
 - Ending: red button (east of the stalls) -> ten blasts -> walk west along z = 17.2 with credits -> result (scores.submit time, order asc; save removed; gameservice.finish).
 - The ED song (audio/ending.mp3) is an original track; do not replace it with an existing song.

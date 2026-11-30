@@ -10,7 +10,12 @@ const FILES = {
 
 export function createAudio() {
   const ctx = new (window.AudioContext || window.webkitAudioContext)()
-  const master = ctx.createGain(); master.connect(ctx.destination)
+  // Palcade measured the mix about 6 dB under its -24 LUFS target: lift the whole mix, with a gentle limiter so loud moments do not clip
+  const MASTER = 1.9
+  const limiter = ctx.createDynamicsCompressor()
+  limiter.threshold.value = -6; limiter.knee.value = 6; limiter.ratio.value = 12; limiter.attack.value = 0.003; limiter.release.value = 0.2
+  limiter.connect(ctx.destination)
+  const master = ctx.createGain(); master.gain.value = MASTER; master.connect(limiter)
   const musicBus = ctx.createGain(); musicBus.gain.value = 0.42; musicBus.connect(master)
   const sfxBus = ctx.createGain(); sfxBus.gain.value = 0.9; sfxBus.connect(master)
   const buffers = {}
@@ -86,7 +91,7 @@ export function createAudio() {
     }
   }
 
-  function setMuted(m) { muted = m; master.gain.setTargetAtTime(m ? 0 : 1, ctx.currentTime, 0.05) }
+  function setMuted(m) { muted = m; master.gain.setTargetAtTime(m ? 0 : MASTER, ctx.currentTime, 0.05) }
   function duck(amount, seconds) {
     musicBus.gain.setTargetAtTime(0.42 * amount, ctx.currentTime, 0.05)
     musicBus.gain.setTargetAtTime(0.42, ctx.currentTime + seconds, 0.4)
