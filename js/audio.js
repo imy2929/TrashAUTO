@@ -90,6 +90,17 @@ export function createAudio() {
       note(587.33, now + 0.15, 0.6, 'sine', 0.22)
       return true
     }
+    if (name === 'aiBoot') {
+      ;[523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) => note(f, now + i * 0.065, 0.28, 'sine', 0.22))
+      return true
+    }
+    if (name === 'levelUp') {
+      ;[440, 554.37, 659.25, 880].forEach((f, i) => {
+        note(f, now + i * 0.06, 0.35, 'triangle', 0.26)
+        note(f * 2, now + i * 0.06, 0.22, 'sine', 0.1)
+      })
+      return true
+    }
     return false
   }
 

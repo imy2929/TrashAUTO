@@ -2,13 +2,13 @@
 import { messages } from './i18n.js'
 import {
   createSim, step, build, throwMolotov, buildCost, canPlace, canTarget, canAfford, setTo, setFilter, setMountain, setRecipe, moveDev, removeDev,
-  inletAt, isInlet, distToDev, toSave, nearButton, nearMystic, mountainEmpty, beltCost,
-  unlockPsi, buyPsiUpgrade, infuseDev, displayCount,
+  inletAt, isInlet, distToDev, toSave, nearButton, nearMystic, nearAiBot, wakeAiBot, hireWorker, hireWorkers, roboizeWorker, researchRangeMult, mountainEmpty, beltCost,
+  unlockPsi, buyPsiUpgrade, infuseDev, castExplosion, displayCount,
 } from './sim.js'
 import { createWorld } from './world.js'
 import { createUI } from './ui.js'
 import { createAudio } from './audio.js'
-import { BUILDS, SPEC, AUTO, MYSTIC_POS, PSI, isHopper, isBelt, isBeltId } from './data.js'
+import { BUILDS, SPEC, AUTO, MYSTIC_POS, PSI, RESEARCH, isHopper, isBelt, isBeltId } from './data.js'
 
 const $ = (s) => document.querySelector(s)
 async function initPalcade() {
@@ -81,7 +81,7 @@ let awake = null
 let fly = null
 const ptr = { cx: 0, cy: 0, live: false, t: 0 }
 let marks = null   // glowing spots: valid destinations while wiring
-const NEEDS_TO = new Set(['carrier', 'cannon', 'longCannon', 'crane', 'bigCrane', 'robovac', 'omniVac', 'press', 'assembler', 'decL'])
+const NEEDS_TO = new Set(['carrier', 'cannon', 'longCannon', 'hyperCannon', 'crane', 'bigCrane', 'hyperCrane', 'robovac', 'omniVac', 'press', 'assembler', 'decL'])
 let focusT = 0   // seconds the camera keeps looking at newly opened mountains
 const funnelDone = new Set()
 const funnel = (n, name) => { if (!funnelDone.has(n)) { funnelDone.add(n); palcade.world.analytics.logOnboardingFunnelStep(n, name) } }
@@ -114,8 +114,25 @@ const ui = createUI(text, {
       saveT = Math.min(saveT, 1)
     } else audio.sfx('error', 0.7)
   },
+  hireWorker: (idx, count = 1) => {
+    const hired = count > 1 ? hireWorkers(sim, idx, count) : (hireWorker(sim, idx) ? 1 : 0)
+    if (hired > 0) {
+      handleEvents()
+      ui.state.asig = ''
+      ui.state.dsig = ''
+      saveT = Math.min(saveT, 1)
+    } else audio.sfx('error', 0.7)
+  },
+  roboize: (wid) => {
+    if (roboizeWorker(sim, wid)) {
+      handleEvents()
+      ui.state.asig = ''
+      saveT = Math.min(saveT, 1)
+    } else audio.sfx('error', 0.7)
+  },
   promptKey: () => {
     if (sim.phase === 'found' && nearButton(sim)) return { key: 'boom_prompt' }
+    if (!tool && sim.aiBot && !sim.aiBot.active && nearAiBot(sim)) return { key: 'ai_prompt' }
     if (!tool && nearMystic(sim)) return { key: 'mystic_prompt' }
     if (tool || selected || isTouch()) return null
     const d = nearDevice()
@@ -193,8 +210,8 @@ function updateTool() {
   if (tool.type === 'place') {
     if (tool.move && !sim.byId.has(tool.move.id)) { endTool(); return null }
     const { o, why, cost, len } = evalPlace()
-    const baseReach = !SPEC[tool.id] ? 0 : SPEC[tool.id].reach || (tool.id === 'cannon' ? SPEC.cannon.max : tool.id === 'extractor' ? SPEC.extractor.near : 0)
-    const rangeBoostable = tool.id === 'crane' || tool.id === 'bigCrane' || tool.id === 'cannon'
+    const rangeBoostable = tool.id === 'crane' || tool.id === 'bigCrane' || tool.id === 'hyperCrane' || tool.id === 'cannon'
+    const baseReach = (!SPEC[tool.id] ? 0 : SPEC[tool.id].reach || (tool.id === 'cannon' ? SPEC.cannon.max : tool.id === 'extractor' ? SPEC.extractor.near : 0)) * (rangeBoostable ? researchRangeMult(sim) : 1)
     const movingCursed = !!(tool.move && tool.move.cursed)
     const reach = rangeBoostable && movingCursed ? baseReach * PSI.infuseRangeMult : baseReach
     const curseReach = rangeBoostable && !movingCursed && sim.psi && sim.psi.infuse ? baseReach * PSI.infuseRangeMult : 0
@@ -275,8 +292,10 @@ addEventListener('keydown', (e) => {
   if (mode === 'play' || mode === 'pause') {
     if (e.code === 'KeyB' && mode === 'play') { endTool(); ui.openPanel('build', undefined, sim); audio.sfx('click', 1) }
     if (e.code === 'KeyN' && mode === 'play' && sim.psi && sim.psi.unlocked) { endTool(); ui.openPanel('psi', undefined, sim); audio.sfx('click', 1) }
+    if (e.code === 'KeyC' && mode === 'play' && sim.loop >= 3) { endTool(); ui.openPanel('allies', undefined, sim); audio.sfx('click', 1) }
     if (e.code === 'KeyV' && mode === 'play') { endTool(); ui.openPanel('manage', undefined, sim); audio.sfx('click', 1) }
     if (e.code === 'KeyR' && mode === 'play' && !tool) fireMolotov()
+    if (e.code === 'KeyX' && mode === 'play' && !tool && sim.psi && sim.psi.explosion) fireExplosion()
     if (e.code === 'KeyF' && mode === 'play' && !tool) { if (selected) select(null); else { const d = nearDevice(); if (d) select(d) } }
     if (e.code === 'Escape' || e.code === 'KeyP') { if (mode === 'play' && ui.panelOpen && e.code === 'Escape') { ui.closePanels(); selected = null; world.cam.focus = null } else togglePause() }
   }
@@ -295,6 +314,7 @@ function canvasClick(e) {
   if (tool) { ptr.live = true; confirmTool(); if (e.pointerType !== 'mouse') ptr.live = false; return true }
   if (sim.loop >= 2) {
     const g = world.groundAt(e.clientX, e.clientY, 1.0)
+    if (g && sim.loop >= 3 && sim.aiBot && Math.hypot(g.x - sim.aiBot.x, g.z - sim.aiBot.z) < 2.2 && nearAiBot(sim)) { talkAiBot(); return true }
     if (g && Math.hypot(g.x - MYSTIC_POS.hx, g.z - MYSTIC_POS.hz) < 2.2 && nearMystic(sim)) { talkMystic(); return true }
   }
   const d = pickDevice(e.clientX, e.clientY)
@@ -362,6 +382,11 @@ function fireMolotov() {
   const why = throwMolotov(sim)
   if (why) { ui.toast('toast_' + why, undefined, 'bad'); audio.sfx('error', 0.7) }
 }
+function fireExplosion() {
+  const why = castExplosion(sim)
+  if (why) { ui.toast('toast_' + why, undefined, 'bad'); audio.sfx('error', 0.7) }
+  else handleEvents()
+}
 function toggleMute() { audio.setMuted(!audio.muted); $('#btn-mute').classList.toggle('muted', audio.muted) }
 function togglePause(on) {
   if (mode !== 'play' && mode !== 'pause') return
@@ -381,6 +406,7 @@ const click = (sel, fn) => $(sel).addEventListener('click', (e) => { audio.resum
 document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('button'); if (b) b.blur() }, true)
 click('#btn-build', () => { endTool(); ui.openPanel('build', undefined, sim) })
 click('#btn-psi', () => { endTool(); ui.openPanel('psi', undefined, sim) })
+click('#btn-allies', () => { endTool(); ui.openPanel('allies', undefined, sim) })
 click('#btn-manage', () => { endTool(); ui.openPanel('manage', undefined, sim) })
 click('#btn-pause', () => togglePause())
 click('#btn-mute', () => toggleMute())
@@ -399,6 +425,7 @@ click('#btn-again', () => { ui.show('#result', false); beginGame(null, 1) })
 click('#btn-next-loop', () => { ui.show('#result', false); beginGame(null, sim.loop + 1) })
 click('#btn-tool-cancel', () => cancelTool())
 click('#btn-fire', () => { if (mode === 'play' && !tool) fireMolotov() })
+click('#btn-explosion', () => { if (mode === 'play' && !tool) fireExplosion() })
 click('#btn-intro-next', () => nextStory())
 click('#btn-intro-skip', () => endStory())
 for (const b of document.querySelectorAll('[data-close]')) b.addEventListener('click', () => { ui.closePanels(); selected = null; if (world) world.cam.focus = null; audio.sfx('click', 1) })
@@ -414,35 +441,52 @@ click('#btn-continue', () => beginGame(saved))
 const unlock = () => { audio.resume().then(() => { if (mode === 'title') audio.music('bgm-title') }) }
 addEventListener('pointerdown', unlock, { once: true }); addEventListener('keydown', unlock, { once: true })
 
-function startAwake() {
+function startAwake(kind = 'psi') {
   mode = 'awake'
-  awake = { i: 0, fanfared: false }
+  awake = { i: 0, kind, fanfared: false }
   endTool()
   audio.setVacuum(false); audio.musicLevel(0.16)
   ui.closePanels(); selected = null
-  ui.showAwake(0)
+  ui.showAwake(0, kind)
 }
 function nextAwake() {
   if (!awake) return
   awake.i++
   if (awake.i >= 3) { endAwake(); return }
-  if (awake.i === 1 && !awake.fanfared) {
+  if (awake.kind === 'psi' && awake.i === 1 && !awake.fanfared) {
     awake.fanfared = true
     audio.sfx('zelda', 1, 0)
     flash(0.55)
     world.ring(sim.player.x, sim.player.z, 12, 1.1, '#ffd166')
     world.sparkle(sim.player.x, 1.5, sim.player.z, '#ffd166', 45, 7)
     world.sparkle(sim.player.x, 1.5, sim.player.z, '#d68cff', 45, 7)
+  } else if (awake.kind === 'ai' && awake.i === 1 && !awake.fanfared) {
+    awake.fanfared = true
+    audio.sfx('aiBoot', 1, 0)
+    flash(0.35)
+    world.ring(sim.aiBot.x, sim.aiBot.z, 10, 1.0, '#42d4f4')
+    world.sparkle(sim.aiBot.x, 1.5, sim.aiBot.z, '#42d4f4', 40, 6)
   } else audio.sfx('page', 1)
-  ui.showAwake(awake.i)
+  ui.showAwake(awake.i, awake.kind)
 }
 function endAwake() {
   if (!awake) return
-  if (!awake.fanfared) audio.sfx('zelda', 0.9, 0)
+  if (!awake.fanfared) audio.sfx(awake.kind === 'ai' ? 'aiBoot' : 'zelda', 0.9, 0)
   awake = null
   ui.showAwake(null)
   mode = 'play'
   audio.musicLevel(0.42)
+}
+
+function talkAiBot() {
+  if (sim.loop < 3 || !sim.aiBot) return
+  if (!sim.aiBot.active) {
+    wakeAiBot(sim)
+    handleEvents()
+  } else {
+    ui.toast('toast_ai_again', undefined, 'good')
+    audio.sfx('notice', 0.7)
+  }
 }
 
 function talkMystic() {
@@ -580,7 +624,11 @@ function handleEvents() {
         break
       }
       case 'cleared': ui.toast(e.aiBonus ? 'toast_cleared_ai' : 'toast_cleared', { n: e.m + 1, bonus: e.bonus, ai: e.aiBonus || 0 }, e.aiBonus ? 'ai' : 'big'); break
-      case 'blast': flash(0.45); if (e.n || e.idxs.length) ui.toast('toast_blast', { n: displayCount(sim, e.n || e.idxs.length).toLocaleString() }, 'good'); break
+      case 'blast':
+        flash(e.explosion ? 0.75 : e.merchant ? 0.14 : 0.45)
+        if (e.explosion && (e.n || e.idxs.length)) ui.toast('toast_explosion', { n: displayCount(sim, e.n || e.idxs.length).toLocaleString() }, 'big')
+        else if (!e.merchant && (e.n || e.idxs.length)) ui.toast('toast_blast', { n: displayCount(sim, e.n || e.idxs.length).toLocaleString() }, 'good')
+        break
       case 'clogged': ui.toast('st_clogged', undefined, 'big'); audio.sfx('error', 1); break
       case 'vacMove': if (vacToastT <= 0) { vacToastT = 6; ui.toast('toast_vacMove', { name: ui.devName(e.vac) }) } break
       case 'vacIdle': if (vacToastT <= 0) { vacToastT = 8; ui.toast('toast_vacIdle', { name: ui.devName(e.vac) }, 'bad') } break
@@ -588,8 +636,39 @@ function handleEvents() {
       case 'courier': ui.toast('toast_courier', { name: text.t('name_dealer' + e.dealer) }, 'big'); break
       case 'psiDrop': if (e.kind === 'ai') ui.toast('toast_psi_ai', undefined, 'ai'); break
       case 'psiAwake':
-        startAwake()
+        startAwake('psi')
         saveNow()
+        break
+      case 'aiWake':
+        startAwake('ai')
+        saveNow()
+        break
+      case 'merchantUp': {
+        const nm = e.idx === 4 ? text.t('merchant_4') : e.idx === 3 ? text.t('merchant_3') : text.t('name_dealer' + e.idx)
+        ui.toast('toast_merchant_up', { name: nm, lv: e.lv, rank: text.t('rank_' + e.lv) }, 'big')
+        saveT = Math.min(saveT, 1)
+        break
+      }
+      case 'workerPromote':
+        if (e.lv <= sim.merchants[e.shop].lv) {
+          const nm = e.shop === 4 ? text.t('merchant_4') : e.shop === 3 ? text.t('merchant_3') : text.t('name_dealer' + e.shop)
+          ui.toast('toast_worker_promote', { name: nm, lv: e.lv, rank: text.t('rank_' + e.lv) }, 'good')
+        }
+        break
+      case 'workerRobo': {
+        const nm = e.shop === 4 ? text.t('merchant_4') : e.shop === 3 ? text.t('merchant_3') : text.t('name_dealer' + e.shop)
+        ui.toast('toast_worker_robo', { name: nm, lv: e.lv }, 'big')
+        break
+      }
+      case 'blueprint':
+        ui.toast('toast_blueprint', { name: text.t('bp_' + e.id) }, 'big')
+        ui.state.bsig = ''; ui.state.psig = ''
+        saveT = Math.min(saveT, 1)
+        break
+      case 'researchUp':
+        ui.toast('toast_research_up', { lv: e.lv, cap: e.lv * RESEARCH.capStep, perf: Math.round(e.lv * RESEARCH.perfStep * 100), rng: Math.round(e.lv * RESEARCH.rangeStep * 100), psi: Math.round(e.lv * RESEARCH.psiStep * 100) }, 'big')
+        ui.state.bsig = ''; ui.state.psig = ''
+        saveT = Math.min(saveT, 1)
         break
       case 'treasure':
         mode = 'modal'
@@ -724,6 +803,7 @@ function frame(now) {
     if (tool) { input.action = false; input.actionPressed = false }
     if (focusT > 0) { focusT -= real; if (focusT <= 0 && world.cam.focus && !selected) world.cam.focus = null }
     if (sim.phase === 'found' && input.actionPressed && nearButton(sim)) startEnding()
+    else if (!tool && input.actionPressed && sim.aiBot && !sim.aiBot.active && nearAiBot(sim)) talkAiBot()
     else if (!tool && input.actionPressed && nearMystic(sim)) talkMystic()
     else {
       let left = simDt; let first = true
@@ -798,8 +878,8 @@ if (location.hostname === '127.0.0.1' || location.hostname === 'localhost') {
   window.__game = {
     get sim() { return sim }, get world() { return world }, get mode() { return mode }, get tool() { return tool }, get selected() { return selected }, ui, audio,
     build: (id, o) => build(sim, id, { free: true, ...o }),
-    api: { setTo, setFilter, setMountain, setRecipe, moveDev, removeDev, canPlace, canTarget, AUTO, unlockPsi, buyPsiUpgrade, infuseDev },
-    select, startBuild, confirmTool, beginGame, talkMystic,
+    api: { setTo, setFilter, setMountain, setRecipe, moveDev, removeDev, canPlace, canTarget, AUTO, unlockPsi, buyPsiUpgrade, infuseDev, wakeAiBot, hireWorker, hireWorkers, roboizeWorker, castExplosion },
+    select, startBuild, confirmTool, beginGame, talkMystic, talkAiBot,
     setClearedLoop: (n) => { clearedLoop = n; ui.titleReady(!!saved, clearedLoop) },
     reloadFromSave: () => beginGame(JSON.parse(JSON.stringify(toSave(sim)))),
     skip: (sec) => { const idle = { mx: 0, mz: 0, action: false, actionPressed: false }; for (let i = 0; i < sec * 30 && mode === 'play'; i++) { step(sim, idle, 1 / 30); handleEvents() } },

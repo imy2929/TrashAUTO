@@ -1,6 +1,6 @@
 // HUD, build menu, device card, manage panel, world labels and overlays. DOM only; text always comes from the dictionary.
-import { ITEM_TYPES, MAT_IDS, MAT_COLORS, CAT_COLORS, GOOD_ICONS, BUILDS, SPEC, AUTO, NM, NS, MYSTIC_POS, PSI, devColor, recipesOf, isCrane, isCannon, isHopper, isBelt, isBeltId, infuseCostOf } from './data.js'
-import { bagCap, buildCost, buildCount, buildVisible, canAfford, canTarget, isInlet, mountainEmpty, totalRemaining, beltCost, displayCount, psiMaxEnergy, psiReach, psiRate, psiLevel, psiUpgradeCost, canAffordPsi } from './sim.js'
+import { ITEM_TYPES, MAT_IDS, MAT_COLORS, CAT_COLORS, GOOD_ICONS, BUILDS, SPEC, AUTO, NM, NS, MYSTIC_POS, AI_STALL_POS, PSI, MERCHANT, RESEARCH, devColor, recipesOf, isCrane, isCannon, isHopper, isBelt, isBeltId, infuseCostOf } from './data.js'
+import { bagCap, buildCost, buildCount, buildMax, buildVisible, canAfford, canTarget, isInlet, mountainEmpty, totalRemaining, beltCost, displayCount, psiMaxEnergy, psiReach, psiRate, psiLevel, psiUpgradeCost, psiUpgradeVisible, psiUpgradeMax, canAffordPsi, maxTotalWorkers, totalWorkerCount, shopWorkerCount, hireLevel, hireCost, canHireWorker, promoteChance, promoteCap, roboCost, canRoboizeWorker } from './sim.js'
 
 const $ = (s) => document.querySelector(s)
 const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e }
@@ -10,17 +10,17 @@ export function fmtTime(sec) {
   const s = Math.max(0, Math.floor(sec)); const m = Math.floor(s / 60)
   return `${m}:${String(s % 60).padStart(2, '0')}`
 }
-const ICON = { disposer: 'disposer', decS: 'decomposer', decC: 'decomposer', decP: 'decomposer', decL: 'refinery', autoCarrier: 'carrier', omniVac: 'robovac', bigCrane: 'crane', longCannon: 'cannon', hopper2: 'hopper', belt2: 'belt', boots2: 'boots', pack2: 'vacuum', extractor: 'extractor' }
-const GOLD = new Set(['autoCarrier', 'omniVac', 'bigCrane', 'longCannon', 'hopper2', 'belt2', 'boots2', 'pack2'])
+const ICON = { disposer: 'disposer', decS: 'decomposer', decC: 'decomposer', decP: 'decomposer', decL: 'refinery', autoCarrier: 'carrier', omniVac: 'robovac', bigCrane: 'crane', hyperCrane: 'crane', longCannon: 'cannon', hyperCannon: 'cannon', hopper2: 'hopper', belt2: 'belt', boots2: 'boots', pack2: 'vacuum', extractor: 'extractor' }
+const GOLD = new Set(['autoCarrier', 'omniVac', 'bigCrane', 'hyperCrane', 'longCannon', 'hyperCannon', 'hopper2', 'belt2', 'boots2', 'pack2'])
 const DEC_MAT = { decS: 0, decC: 1, decP: 2, decL: 3 }
-const HINT = { carrier: 'carrier', autoCarrier: 'carrier', drone: 'carrier', belt: 'belt', belt2: 'belt', hopper: 'hopper', hopper2: 'hopper2', extractor: 'extractor', crane: 'crane', bigCrane: 'crane', cannon: 'cannon', longCannon: 'cannon', robovac: 'vac', omniVac: 'vac', press: 'mach', assembler: 'mach' }
+const HINT = { carrier: 'carrier', autoCarrier: 'carrier', drone: 'carrier', belt: 'belt', belt2: 'belt', hopper: 'hopper', hopper2: 'hopper2', extractor: 'extractor', crane: 'crane', bigCrane: 'crane', hyperCrane: 'crane', cannon: 'cannon', longCannon: 'cannon', hyperCannon: 'cannon', robovac: 'vac', omniVac: 'vac', press: 'mach', assembler: 'mach' }
 const WARN = new Set(['noTarget', 'noAccept', 'noReach', 'noItems', 'queueFull', 'clogged', 'noHopper'])
-const HAS_FILTER = new Set(['carrier', 'autoCarrier', 'drone', 'belt', 'belt2', 'cannon', 'longCannon', 'crane', 'bigCrane', 'robovac', 'omniVac'])
-const HAS_TO = new Set(['carrier', 'autoCarrier', 'cannon', 'longCannon', 'crane', 'bigCrane', 'robovac', 'omniVac', 'press', 'assembler', 'decL'])
+const HAS_FILTER = new Set(['carrier', 'autoCarrier', 'drone', 'belt', 'belt2', 'cannon', 'longCannon', 'hyperCannon', 'crane', 'bigCrane', 'hyperCrane', 'robovac', 'omniVac'])
+const HAS_TO = new Set(['carrier', 'autoCarrier', 'cannon', 'longCannon', 'hyperCannon', 'crane', 'bigCrane', 'hyperCrane', 'robovac', 'omniVac', 'press', 'assembler', 'decL'])
 
 export function createUI(text, actions) {
   const t = (k, v) => text.t(k, v)
-  const state = { build: false, buildTab: 'build', manage: false, sig: '', bsig: '', psig: '', dsig: '', goal: '', hudT: 0, panelT: 0, gains: 0, lastMats: new Array(NS).fill(-1), lastOmoi: -1, lastAi: -1, prompt: '', dev: null, tool: '' }
+  const state = { build: false, buildTab: 'build', manage: false, sig: '', bsig: '', psig: '', asig: '', dsig: '', goal: '', hudT: 0, panelT: 0, gains: 0, lastMats: new Array(NS).fill(-1), lastOmoi: -1, lastAi: -1, prompt: '', dev: null, tool: '' }
   const labels = new Map()
   const labelsRoot = $('#labels'); const gainsRoot = $('#gains')
   const matEls = [...document.querySelectorAll('#mats .mat')]
@@ -63,11 +63,11 @@ export function createUI(text, actions) {
     $('#controls').textContent = document.body.classList.contains('is-touch') ? t('controlsTouch') : t('controlsLine')
     $('#btn-start').textContent = $('#btn-continue').classList.contains('hidden') ? t('start') : t('newGame')
     $('#btn-continue').textContent = t('continue')
-    state.sig = ''; state.bsig = ''; state.psig = ''; state.dsig = ''; state.goal = ''; state.prompt = '\u0000'; state.tool = '\u0000'; state.bagKey = ''
+    state.sig = ''; state.bsig = ''; state.psig = ''; state.asig = ''; state.dsig = ''; state.goal = ''; state.prompt = '\u0000'; state.tool = '\u0000'; state.bagKey = ''
     for (const l of labels.values()) l.key = ''
     matEls.forEach((c, m) => { c.title = m < 3 ? t('mat_' + MAT_IDS[m]) : m === 3 ? t('mat_oil') : catName(m) })
     if (state.intro) showIntro(state.intro.i, state.intro.n, state.intro.loop)
-    if (state.awake != null) showAwake(state.awake)
+    if (state.awake != null) showAwake(state.awake.i, state.awake.kind)
     if (state.caption) caption(state.caption)
   }
 
@@ -109,6 +109,7 @@ export function createUI(text, actions) {
     const s = sim.stats
     const carriers = sim.devs.filter((d) => d.kind === 'carrier')
     if (sim.phase !== 'play') return 'goal_boom'
+    if (sim.loop >= 3 && sim.aiBot && !sim.aiBot.active) return 'goal_aibot'
     if (sim.loop >= 2 && !sim.psi.unlocked) return 'goal_mystic'
     if (s.picked === 0) return 'goal_pick'
     if (s.given === 0 && s.fed === 0 && s.processed === 0) return 'goal_give'
@@ -156,14 +157,36 @@ export function createUI(text, actions) {
       place(l, s, key, (e) => { setLines(e, mountainName(M.i), t('left', { n: fmtNum(disp) })) })
     }
     if (sim.loop >= 2) {
+      const mr3 = sim.loop >= 3 && sim.merchants ? sim.merchants[3] : null
       const dist = Math.hypot(P.x - MYSTIC_POS.hx, P.z - MYSTIC_POS.hz)
       if (!sim.psi.unlocked || dist < 35) {
         const l = label('mystic', 'mystic')
         const s = world.toScreen(MYSTIC_POS.hx, 3.2, MYSTIC_POS.hz)
-        place(l, s, `${sim.psi.unlocked ? 1 : 0}|${text.locale}`, (e) => {
-          setLines(e, t('mystic_name'), t(sim.psi.unlocked ? 'mystic_sub1' : 'mystic_sub0'))
+        const lvTag = mr3 && mr3.lv > 1 ? ` Lv${mr3.lv}` : ''
+        place(l, s, `${sim.psi.unlocked ? 1 : 0}|${lvTag}|${text.locale}`, (e) => {
+          setLines(e, t('mystic_name') + lvTag, t(sim.psi.unlocked ? 'mystic_sub1' : 'mystic_sub0'))
         })
       }
+    }
+    if (sim.loop >= 3 && sim.merchants && sim.merchants[4]) {
+      const mr4 = sim.merchants[4]
+      const dist = Math.hypot(P.x - AI_STALL_POS.x, P.z - AI_STALL_POS.z)
+      if (dist < 42) {
+        const l = label('aistall', 'ai')
+        const s = world.toScreen(AI_STALL_POS.x, 4.1, AI_STALL_POS.z)
+        place(l, s, `${mr4.lv}|${sim.roboMedals}|${text.locale}`, (e) => {
+          setLines(e, `${t('ai_stall_label')} Lv${mr4.lv}`, `🏅 ${sim.roboMedals}`)
+        })
+      }
+    }
+    if (sim.loop >= 3 && sim.aiBot) {
+      const A = sim.aiBot
+      const l = label('aibot', 'ai')
+      const s = world.toScreen(A.x, 2.7, A.z)
+      const cap = bagCap(sim)
+      place(l, s, `${A.active ? 1 : 0}|${A.cargo.length}|${cap}|${text.locale}`, (e) => {
+        setLines(e, t('ai_name'), A.active ? t('ai_sub1', { n: A.cargo.length, cap }) : t('ai_sub0'))
+      })
     }
     for (const d of sim.devs) {
       const warn = WARN.has(d.reason) && d.reason !== 'queueFull' && d.reason !== 'noItems'
@@ -173,8 +196,9 @@ export function createUI(text, actions) {
       const l = label('d' + d.id)
       const S = SPEC[d.kind]
       const n = d.buf.length + (d.items ? d.items.length : 0)
-      const key = `${d.reason}|${n}|${d.to}|${d.m}|${d.cursed ? 1 : 0}|${d.filter.join('')}|${text.locale}`
-      const h = d.proc || d.mach ? (d.kind === 'dealer' ? 3.9 : d.kind === 'furnace' ? 4.9 : d.kind === 'decL' || d.mach ? 3.9 : 3.1) : d.kind === 'bigCrane' ? 6.4 : d.kind === 'crane' ? 4.6 : d.kind === 'longCannon' || d.kind === 'hopper2' ? 3.8 : isHopper(d) || isCannon(d) || d.kind === 'extractor' ? 3.1 : isBelt(d) ? 1.5 : d.mobile ? 1.5 : 0.1
+      const dLv = d.kind === 'dealer' && sim.loop >= 3 && sim.merchants ? sim.merchants[d.mat].lv : 0
+      const key = `${d.reason}|${n}|${d.cap}|${dLv}|${d.to}|${d.m}|${d.cursed ? 1 : 0}|${d.filter.join('')}|${text.locale}`
+      const h = d.proc || d.mach ? (d.kind === 'dealer' ? 3.9 : d.kind === 'furnace' ? 4.9 : d.kind === 'decL' || d.mach ? 3.9 : 3.1) : d.kind === 'hyperCrane' ? 7.6 : d.kind === 'bigCrane' ? 6.4 : d.kind === 'crane' ? 4.6 : d.kind === 'hyperCannon' ? 4.5 : d.kind === 'longCannon' || d.kind === 'hopper2' ? 3.8 : isHopper(d) || isCannon(d) || d.kind === 'extractor' ? 3.1 : isBelt(d) ? 1.5 : d.mobile ? 1.5 : 0.1
       let s = world.toScreen(x, h, S.mover ? z + 2.0 : z)
       if (s && d.reason === 'clogged') {
         // keep the clog alarm on screen and below the top bar, even when the hopper is near an edge
@@ -186,7 +210,7 @@ export function createUI(text, actions) {
         e.classList.toggle('warn', warn || (d.proc && d.buf.length >= d.cap))
         e.classList.toggle('alarm', d.reason === 'clogged')
         e.classList.toggle('cursed', !!d.cursed)
-        const nm = (d.cursed ? '✦ ' : '') + devName(d)
+        const nm = (d.cursed ? '✦ ' : '') + devName(d) + (dLv > 1 ? ` Lv${dLv}` : '')
         if (d.reason === 'clogged') setLines(e, t('st_clogged'), nm)   // a big red call to action above the hopper
         else if (d.proc) setLines(e, nm, t('queue', { n: d.buf.length, cap: d.cap }))
         else if (d.mach) setLines(e, nm, warn ? t('st_' + d.reason) : routeText(sim, d), n ? String(n) : '')
@@ -200,7 +224,8 @@ export function createUI(text, actions) {
   // ---------------- build panel
   function renderBuild(sim) {
     const list = $('#build-list')
-    const sig = text.locale + sim.stage + BUILDS.map((b) => `${buildVisible(sim, b) ? 1 : 0}${buildCount(sim, b.id)}`).join('')
+    const rLv = sim.research ? sim.research.lv : 0
+    const sig = text.locale + sim.stage + '|' + rLv + '|' + (sim.blueprints ? Object.values(sim.blueprints).map((v) => (v ? 1 : 0)).join('') : '') + '|' + BUILDS.map((b) => `${buildVisible(sim, b) ? 1 : 0}${buildCount(sim, b.id)}`).join('')
     if (sig !== state.bsig) {
       state.bsig = sig
       const scroll = list.scrollTop
@@ -212,12 +237,12 @@ export function createUI(text, actions) {
           if (!teaser) { teaser = true; list.append(el('div', 'bcard locked', t('build_locked', { name: buildName(b.req[0] === 'dec' ? 'decS' : b.req[0]) }))) }
           continue
         }
-        const n = buildCount(sim, b.id); const max = n >= b.max
+        const n = buildCount(sim, b.id); const lim = buildMax(sim, b); const max = n >= lim
         const card = el('div', 'bcard'); card.dataset.id = b.id
         const img = el('img', 'ico' + (GOLD.has(b.id) ? ' gold' : '')); img.src = `assets/icons/${ICON[b.id] || b.id}.jpg`; img.alt = ''
         if (b.id in DEC_MAT) img.style.borderColor = MAT_COLORS[DEC_MAT[b.id]]
         const h = el('h3', '', buildName(b.id))
-        if (b.max > 1 && b.max < 90) h.append(el('small', '', `${n}/${b.max}`))
+        if (lim > 1 && lim < 90) h.append(el('small', '', `${n}/${lim}`))
         const btn = el('button', '', max ? t('build_max') : t('build_btn'))
         btn.disabled = max
         btn.onclick = () => actions.build(b.id)
@@ -234,7 +259,7 @@ export function createUI(text, actions) {
     }
     for (const card of list.querySelectorAll('.bcard[data-id]')) {
       const b = BUILDS.find((x) => x.id === card.dataset.id)
-      const max = buildCount(sim, b.id) >= b.max
+      const max = buildCount(sim, b.id) >= buildMax(sim, b)
       const cost = isBeltId(b.id) ? beltCost(SPEC[b.id].min, b.id) : buildCost(sim, b)
       const ok = !max && canAfford(sim, cost)
       card.classList.toggle('can', ok)
@@ -243,16 +268,153 @@ export function createUI(text, actions) {
     }
   }
   function anyAffordable(sim) {
-    return BUILDS.some((b) => !isBeltId(b.id) && b.id !== 'blast' && buildVisible(sim, b) && buildCount(sim, b.id) < b.max && canAfford(sim, buildCost(sim, b)))
+    return BUILDS.some((b) => !isBeltId(b.id) && b.id !== 'blast' && buildVisible(sim, b) && buildCount(sim, b.id) < buildMax(sim, b) && canAfford(sim, buildCost(sim, b)))
   }
   function anyPsiAffordable(sim) {
     return sim.psi && sim.psi.unlocked && PSI.upgrades.some((u) => canAffordPsi(sim, u.id))
+  }
+  function anyMerchantAffordable(sim) {
+    return sim.loop >= 3 && sim.merchants && [0, 1, 2, 3, 4].some((i) => canHireWorker(sim, i))
+  }
+  const merchantName = (i) => (i === 4 ? t('merchant_4') : i === 3 ? t('merchant_3') : t('name_dealer' + i))
+  function merchantCostChips(c, sim) {
+    const box = el('div', 'costs')
+    for (let m = 0; m < 3; m++) {
+      const chip = el('span', 'cost'); chip.dataset.m = m; chip.dataset.c = c.mat
+      chip.append(el('i', 'ingot'), document.createTextNode(String(c.mat)))
+      if (sim.mats[m] < c.mat) chip.classList.add('lack')
+      box.append(chip)
+    }
+    if (c.omoi > 0) {
+      const pc = el('span', 'pcost' + (sim.psi.omoi < c.omoi ? ' lack' : ''), `✦ ${t('psi_omoi')} × ${c.omoi}`)
+      box.append(pc)
+    }
+    return box
+  }
+  function renderAllies(sim) {
+    const list = $('#allies-list')
+    const shops = [0, 1, 2, 3, 4]
+    const wCounts = shops.map((i) => shopWorkerCount(sim, i))
+    const tot = totalWorkerCount(sim)
+    const maxTot = maxTotalWorkers(sim)
+    const pPct = Math.round(promoteChance(sim) * 100)
+    const pCap = promoteCap(sim, 0)
+    const wMinLife = shops.map((i) => {
+      const ws = (sim.workers || []).filter((w) => w.shop === i && !w.robo && Number.isFinite(w.life))
+      return ws.length ? Math.ceil(Math.min(...ws.map((w) => w.life))) : -1
+    })
+    const rosterSig = (sim.workers || []).filter((w) => w.lv >= 3 || w.robo).map((w) => `${w.id}:${w.lv}:${w.robo ? 'R' : Math.ceil(w.life)}`).join(',')
+    const R = sim.research
+    const sig = [
+      text.locale, sim.loop, sim.vacuum ? 1 : 0, sim.pack2 ? 1 : 0, sim.boots ? 1 : 0, sim.boots2 ? 1 : 0,
+      sim.aiBot && sim.aiBot.active ? 1 : 0,
+      tot, maxTot, sim.roboMedals || 0, pPct, pCap,
+      ...(sim.merchants || []).map((m) => m.lv),
+      ...wCounts, ...wMinLife, rosterSig,
+      shops.map((i) => (canHireWorker(sim, i) ? 1 : 0)).join(''),
+      R ? `${R.lv}:${Math.floor(R.prog)}` : '',
+    ].join('|')
+    if (sig === state.asig) return
+    state.asig = sig
+    const scroll = list.scrollTop
+    list.textContent = ''
+    // Shared Global Cap + Robo-Medal + AI Education Summary Card
+    const sum = el('div', 'acard sumcard')
+    sum.append(
+      el('h3', '', t('allies_summary', { cur: tot, max: maxTot, medals: sim.roboMedals || 0 })),
+      el('div', 'astat', t('allies_edu', { pct: pPct, cap: pCap })),
+      el('p', '', t('worker_hire_cap_note')),
+    )
+    list.append(sum)
+    // AI Robot card
+    if (sim.aiBot) {
+      const A = sim.aiBot
+      const card = el('div', 'acard'); card.style.setProperty('--c', '#42d4f4')
+      card.append(el('h3', '', `🤖 ${t('ai_name')}`))
+      card.append(el('div', 'astat', A.active ? t('ai_status_on', { cap: bagCap(sim), gear: t(sim.vacuum ? 'ai_gear_vac' : 'ai_gear_hand') }) : t('ai_status_wait')))
+      card.append(el('p', '', t('ai_card_d')))
+      list.append(card)
+    }
+    // Research card (visible once Lv 6+ Curse/AI or any research progress exists)
+    if (R && (R.lv > 0 || R.prog > 0 || (sim.merchants && (sim.merchants[3].lv >= 6 || sim.merchants[4].lv >= 6)))) {
+      const rc = el('div', 'acard rcard')
+      const capAdd = R.lv * RESEARCH.capStep
+      const perfPct = Math.round(R.lv * RESEARCH.perfStep * 100)
+      const rngPct = Math.round(R.lv * RESEARCH.rangeStep * 100)
+      const psiPct = Math.round(R.lv * RESEARCH.psiStep * 100)
+      rc.append(el('h3', '', t('research_title', { lv: R.lv })))
+      rc.append(el('div', 'astat', R.lv >= RESEARCH.maxLv ? t('research_max', { cap: capAdd, perf: perfPct, rng: rngPct, psi: psiPct }) : t('research_bonus', { cap: capAdd, perf: perfPct, rng: rngPct, psi: psiPct })))
+      if (R.lv < RESEARCH.maxLv) {
+        const bar = el('div', 'rbar'); const fill = el('i')
+        fill.style.width = Math.min(100, Math.round((R.prog / R.need) * 100)) + '%'
+        bar.append(fill)
+        rc.append(bar, el('p', '', t('research_prog', { p: Math.floor(R.prog), need: R.need })))
+      }
+      list.append(rc)
+    }
+    // 5 Shops (Silver, Copper, Plastic, Curse, AI Stall)
+    const colors = [MAT_COLORS[0], MAT_COLORS[1], MAT_COLORS[2], '#b56bff', '#21b8d8']
+    const full = tot >= maxTot
+    for (const i of shops) {
+      const mr = sim.merchants[i]
+      const hLv = hireLevel(sim, i)
+      const c = hireCost(sim, i)
+      const n = wCounts[i]
+      const ok = canHireWorker(sim, i)
+      const card = el('div', 'acard' + (full ? ' max' : ok ? ' can' : ''))
+      card.style.setProperty('--c', colors[i])
+      const h = el('h3', '', merchantName(i))
+      h.append(el('small', '', `Lv ${mr.lv}/${MERCHANT.maxLv}`))
+      const btns = el('div', 'hire-btns')
+      const btn = el('button', '', full ? t('worker_full') : t('worker_hire_btn', { lv: hLv }))
+      btn.disabled = !ok
+      btn.onclick = () => actions.hireWorker && actions.hireWorker(i, 1)
+      btns.append(btn)
+      if (!full) {
+        const b5 = el('button', 'multi', t('worker_hire5_btn'))
+        b5.disabled = !ok
+        b5.onclick = () => actions.hireWorker && actions.hireWorker(i, 5)
+        btns.append(b5)
+      }
+      const rank = t('rank_' + mr.lv)
+      const stat = i < 3
+        ? t('worker_stat', { n, lv: mr.lv, cap: MERCHANT.caps[mr.lv - 1], rank })
+        : i === 3 ? t('worker_stat_curse', { n, lv: mr.lv, rank })
+        : t('worker_stat_ai', { n, lv: mr.lv, rank })
+      card.append(h, btns, el('div', 'astat', stat), el('p', '', t('merchant_m' + i + '_d')))
+      if (wMinLife[i] >= 0) card.append(el('div', 'amilestone', t('worker_shift_left', { s: wMinLife[i], pct: pPct, cap: promoteCap(sim, i) })))
+      // Roster of Lv 3+ / Robo-ized workers at this shop so player can pick a specific worker to Robo-ize!
+      const elig = (sim.workers || []).filter((w) => w.shop === i && (w.lv >= 3 || w.robo)).sort((a, b) => (b.robo ? 1 : 0) - (a.robo ? 1 : 0) || b.lv - a.lv)
+      if (elig.length) {
+        const roster = el('div', 'wroster')
+        for (const w of elig.slice(0, 12)) {
+          const ch = el('span', 'wchip' + (w.robo ? ' robo' : w.lv >= 4 ? ' hi' : ''))
+          if (w.robo) {
+            ch.textContent = `${t('robo_tag')} Lv${w.lv}`
+          } else {
+            const rc = roboCost(w)
+            ch.append(document.createTextNode(`Lv${w.lv}(${Math.ceil(w.life)}s)`))
+            const rb = el('button', 'robobtn', t('robo_btn', { m: rc.medals }))
+            rb.disabled = !canRoboizeWorker(sim, w)
+            rb.onclick = () => actions.roboize && actions.roboize(w.id)
+            ch.append(rb)
+          }
+          roster.append(ch)
+        }
+        card.append(roster)
+      }
+      if (c && !full) card.append(merchantCostChips(c, sim))
+      list.append(card)
+    }
+    list.scrollTop = scroll
   }
   function renderPsi(sim) {
     const P = sim.psi
     const sum = $('#psi-summary')
     const list = $('#psi-list')
-    const sig = [text.locale, P.omoi, P.ai, P.lvDur, P.lvPow, P.lvRng, P.infuse ? 1 : 0, P.overdrive ? 1 : 0, P.auto ? 1 : 0].join('|')
+    const rLv = sim.research ? sim.research.lv : 0
+    const bpSig = sim.blueprints ? `${sim.blueprints.explosion ? 1 : 0}${sim.blueprints.psiBook ? 1 : 0}` : ''
+    const sig = [text.locale, P.omoi, P.ai, P.lvDur, P.lvPow, P.lvRng, P.infuse ? 1 : 0, P.overdrive ? 1 : 0, P.auto ? 1 : 0, P.explosion ? 1 : 0, rLv, bpSig].join('|')
     if (sig === state.psig) return
     state.psig = sig
     sum.textContent = ''
@@ -266,7 +428,7 @@ export function createUI(text, actions) {
     stats.append(
       el('span', '', t('psi_stat_rate', { n: fmtNum(Math.round(psiRate(sim) * 60)) })),
       el('span', '', Number.isFinite(reach) ? t('psi_stat_reach', { r: reach }) : t('psi_stat_reach_inf')),
-      el('span', '', P.auto ? t('psi_auto_tag') : t('psi_stat_dur', { s: psiMaxEnergy(sim) })),
+      el('span', '', P.auto ? t('psi_auto_tag') : t('psi_stat_dur', { s: Math.round(psiMaxEnergy(sim)) })),
     )
     sum.append(top, stats)
 
@@ -274,14 +436,15 @@ export function createUI(text, actions) {
     list.textContent = ''
     const addSection = (titleKey, cur) => {
       list.append(el('div', 'sec', t(titleKey)))
-      for (const u of PSI.upgrades.filter((x) => x.cur === cur)) {
+      for (const u of PSI.upgrades.filter((x) => x.cur === cur && psiUpgradeVisible(sim, x))) {
         const lv = psiLevel(sim, u.id)
-        const max = lv >= u.max
+        const lim = psiUpgradeMax(sim, u.id)
+        const max = lv >= lim
         const c = psiUpgradeCost(sim, u.id)
         const ok = !max && canAffordPsi(sim, u.id)
         const card = el('div', 'pcard' + (cur === 'ai' ? ' ai-card' : '') + (max ? ' done' : ok ? ' can' : ''))
         const h = el('h3', '', t('psi_' + u.id))
-        if (u.max > 1) h.append(el('small', '', `Lv ${lv}/${u.max}`))
+        if (lim > 1) h.append(el('small', '', `Lv ${lv}/${lim}`))
         const btn = el('button', '', max ? t('psi_btn_done') : cur === 'ai' ? t('psi_btn_learn') : t('psi_btn_up'))
         btn.disabled = !ok
         btn.onclick = () => actions.buyPsi && actions.buyPsi(u.id)
@@ -298,14 +461,18 @@ export function createUI(text, actions) {
     list.scrollTop = scroll
   }
   function setBuildTab(tab, sim) {
-    state.buildTab = tab === 'psi' && sim && sim.psi && sim.psi.unlocked ? 'psi' : 'build'
+    const canPsi = !!(sim && sim.psi && sim.psi.unlocked)
+    const canAllies = !!(sim && sim.loop >= 3)
+    state.buildTab = tab === 'psi' && canPsi ? 'psi' : tab === 'allies' && canAllies ? 'allies' : 'build'
     for (const b of document.querySelectorAll('#build-tabs .tab')) b.classList.toggle('on', b.dataset.tab === state.buildTab)
     $('#build-pane').classList.toggle('hidden', state.buildTab !== 'build')
     $('#psi-pane').classList.toggle('hidden', state.buildTab !== 'psi')
-    $('#build-panel-title').textContent = t(state.buildTab === 'psi' ? 'psi_title' : 'build_title')
+    $('#allies-pane').classList.toggle('hidden', state.buildTab !== 'allies')
+    $('#build-panel-title').textContent = t(state.buildTab === 'psi' ? 'psi_title' : state.buildTab === 'allies' ? 'allies_title' : 'build_title')
     $('#btn-build').classList.toggle('on', state.build && state.buildTab === 'build')
     $('#btn-psi').classList.toggle('on', state.build && state.buildTab === 'psi')
-    state.bsig = ''; state.psig = ''; state.panelT = 0
+    $('#btn-allies').classList.toggle('on', state.build && state.buildTab === 'allies')
+    state.bsig = ''; state.psig = ''; state.asig = ''; state.panelT = 0
   }
   for (const b of document.querySelectorAll('#build-tabs .tab')) b.addEventListener('click', () => { if (actions.setTab) actions.setTab(b.dataset.tab) })
 
@@ -385,11 +552,14 @@ export function createUI(text, actions) {
     const targets = HAS_TO.has(d.kind) ? sim.devs.filter((T) => isInlet(T) && !canTarget(sim, d, T)) : []
     const icost = infuseCostOf(d)
     const canInfuse = sim.psi && sim.psi.infuse && !d.fixed && !d.cursed && sim.psi.omoi >= icost ? 1 : 0
-    const sig = [text.locale, sim.stage, d.recipe, d.id, d.to, d.m, d.from, d.cursed ? 1 : 0, sim.psi && sim.psi.infuse ? 1 : 0, canInfuse, d.filter.join(''), d.acc.join(''), targets.map((T) => T.id).join(), sim.mountains.map((M) => (M.unlocked && !mountainEmpty(M) ? 1 : 0)).join(''), Math.round(d.x), Math.round(d.z)].join('|')
+    const mLv = d.kind === 'dealer' && sim.loop >= 3 && sim.merchants ? sim.merchants[d.mat].lv : 0
+    const mWc = d.kind === 'dealer' && sim.loop >= 3 ? shopWorkerCount(sim, d.mat) : 0
+    const mCan = d.kind === 'dealer' && sim.loop >= 3 ? (canHireWorker(sim, d.mat) ? 1 : 0) : 0
+    const sig = [text.locale, sim.stage, d.recipe, d.id, d.to, d.m, d.from, d.cursed ? 1 : 0, sim.psi && sim.psi.infuse ? 1 : 0, canInfuse, mLv, mWc, mCan, d.filter.join(''), d.acc.join(''), targets.map((T) => T.id).join(), sim.mountains.map((M) => (M.unlocked && !mountainEmpty(M) ? 1 : 0)).join(''), Math.round(d.x), Math.round(d.z)].join('|')
     if (sig !== state.dsig) {
       state.dsig = sig
       body.textContent = ''; ddyn.length = 0
-      $('#dev-name').textContent = (d.cursed ? '✦ ' : '') + devName(d)
+      $('#dev-name').textContent = (d.cursed ? '✦ ' : '') + devName(d) + (mLv > 0 ? ` Lv${mLv}` : '')
       $('#panel-dev').style.setProperty('--c', d.cursed ? '#c77dff' : colorOf(d))
       const s = el('span', 'st'); const head = el('div', 'devhead'); head.append(s, el('span', 'hintline', t(d.kind === 'dealer' ? 'dev_dealer' : d.kind === 'depot' ? 'dev_hint_depot' : d.kind === 'disposer' ? 'dev_hint_disposer' : d.kind === 'drone' ? 'dev_hint_drone' : d.proc || (isInlet(d) && !HINT[d.kind]) ? 'dev_hint_proc' : 'dev_hint_' + HINT[d.kind])))
       body.append(head)
@@ -433,6 +603,29 @@ export function createUI(text, actions) {
       }
       if (d.cap && !isBelt(d)) { const q = meter(t('manage_queue'), 'q'); body.append(q.m); ddyn.push(() => setQueue(q, d)) }
       const u = meter(t('manage_util')); body.append(u.m); ddyn.push(() => setBar(u, d.util))
+      if (d.kind === 'dealer' && sim.loop >= 3 && sim.merchants) {
+        const mr = sim.merchants[d.mat]
+        const hLv = hireLevel(sim, d.mat)
+        const c = hireCost(sim, d.mat)
+        const n = shopWorkerCount(sim, d.mat)
+        const full = totalWorkerCount(sim) >= maxTotalWorkers(sim)
+        const ok = canHireWorker(sim, d.mat)
+        body.append(el('div', 'astat', t('worker_stat', { n, lv: mr.lv, cap: MERCHANT.caps[mr.lv - 1], rank: t('rank_' + mr.lv) })))
+        body.append(el('div', 'hintline', t('merchant_m' + d.mat + '_d')))
+        if (c && !full) body.append(merchantCostChips(c, sim))
+        const rowH = el('div', 'devbtns')
+        const hb = el('button', 'cursed-btn', full ? t('worker_full') : t('worker_hire_btn', { lv: hLv }))
+        hb.disabled = !ok
+        hb.onclick = () => actions.hireWorker && actions.hireWorker(d.mat, 1)
+        rowH.append(hb)
+        if (!full) {
+          const hb5 = el('button', 'cursed-btn', t('worker_hire5_btn'))
+          hb5.disabled = !ok
+          hb5.onclick = () => actions.hireWorker && actions.hireWorker(d.mat, 5)
+          rowH.append(hb5)
+        }
+        body.append(rowH)
+      }
       if (!d.fixed && sim.psi && sim.psi.infuse) {
         const bonusKey = isCrane(d) || isCannon(d) ? 'cursed_b_range'
           : d.kind === 'drone' ? 'cursed_b_drone'
@@ -465,7 +658,7 @@ export function createUI(text, actions) {
   function showDevice(d) {
     state.dev = d; state.dsig = ''
     $('#panel-dev').classList.toggle('hidden', !d)
-    if (d) { state.build = false; state.manage = false; $('#panel-build').classList.add('hidden'); $('#panel-manage').classList.add('hidden'); $('#btn-build').classList.remove('on'); $('#btn-psi').classList.remove('on'); $('#btn-manage').classList.remove('on'); state.panelT = 0 }
+    if (d) { state.build = false; state.manage = false; $('#panel-build').classList.add('hidden'); $('#panel-manage').classList.add('hidden'); $('#btn-build').classList.remove('on'); $('#btn-psi').classList.remove('on'); $('#btn-allies').classList.remove('on'); $('#btn-manage').classList.remove('on'); state.panelT = 0 }
   }
 
   // ---------------- placing / wiring bar
@@ -519,11 +712,16 @@ export function createUI(text, actions) {
       $('#btn-build').classList.toggle('attn', !state.build && !state.dev && !state.tool && anyAffordable(sim))
       $('#btn-manage').classList.toggle('attn', !state.manage && buildCount(sim, 'robovac') > 0 && !sim.stats.manage)
 
-      // Curse Power HUD
+      // Curse Power & Loop 3 Allies HUD
       const psiOn = !!(sim.psi && sim.psi.unlocked)
+      const alliesOn = sim.loop >= 3
       $('#btn-psi').classList.toggle('hidden', !psiOn)
-      $('#build-tabs').classList.toggle('hidden', !psiOn)
+      $('#btn-allies').classList.toggle('hidden', !alliesOn)
+      $('#build-tabs').classList.toggle('hidden', !psiOn && !alliesOn)
+      $('#build-tabs [data-tab="psi"]').classList.toggle('hidden', !psiOn)
+      $('#build-tabs [data-tab="allies"]').classList.toggle('hidden', !alliesOn)
       $('#psi-hud').classList.toggle('hidden', !psiOn)
+      if (alliesOn) $('#btn-allies').classList.toggle('attn', !(state.build && state.buildTab === 'allies') && !state.dev && !state.tool && anyMerchantAffordable(sim))
       if (psiOn) {
         const P = sim.psi
         const maxE = psiMaxEnergy(sim)
@@ -543,6 +741,13 @@ export function createUI(text, actions) {
           state.lastAi = P.ai; $('#psi-ai').textContent = String(P.ai)
           const c = $('.psi-chip.ai'); c.classList.remove('bump'); void c.offsetWidth; c.classList.add('bump')
         }
+        const eb = $('#btn-explosion')
+        eb.classList.toggle('hidden', !P.explosion)
+        if (P.explosion) {
+          const cd = Math.ceil(P.exCd || 0)
+          eb.disabled = cd > 0
+          eb.textContent = cd > 0 ? t('exp_cd', { s: cd }) : t('exp_ready')
+        }
         $('#btn-psi').classList.toggle('attn', !(state.build && state.buildTab === 'psi') && !state.dev && !state.tool && anyPsiAffordable(sim))
       }
 
@@ -553,7 +758,7 @@ export function createUI(text, actions) {
         state.prompt = pk
         const p = $('#prompt'); p.classList.toggle('hidden', !prompt)
         if (prompt) p.textContent = t(prompt, values)
-        $('#actbtn').textContent = t(prompt === 'boom_prompt' ? 'action_push' : prompt === 'mystic_prompt' ? 'action_talk' : sim.vacuum ? 'action_suck' : 'action_pick')
+        $('#actbtn').textContent = t(prompt === 'boom_prompt' ? 'action_push' : (prompt === 'mystic_prompt' || prompt === 'ai_prompt') ? 'action_talk' : sim.vacuum ? 'action_suck' : 'action_pick')
       }
     }
     state.panelT -= dt
@@ -561,6 +766,7 @@ export function createUI(text, actions) {
       state.panelT = 0.2
       if (state.build) {
         if (state.buildTab === 'psi' && sim.psi && sim.psi.unlocked) renderPsi(sim)
+        else if (state.buildTab === 'allies' && sim.loop >= 3) renderAllies(sim)
         else renderBuild(sim)
       }
       if (state.manage) renderManage(sim)
@@ -569,27 +775,17 @@ export function createUI(text, actions) {
   }
 
   function openPanel(which, on, sim) {
-    if (which === 'psi') {
-      if (!sim || !sim.psi || !sim.psi.unlocked) return
-      const already = state.build && state.buildTab === 'psi'
+    if (which === 'psi' || which === 'allies' || which === 'build') {
+      if (which === 'psi' && (!sim || !sim.psi || !sim.psi.unlocked)) return
+      if (which === 'allies' && (!sim || sim.loop < 3)) return
+      const already = state.build && state.buildTab === which
       const next = on ?? !already
       state.build = next
       state.manage = false
       if (next && state.dev) { state.dev = null; $('#panel-dev').classList.add('hidden'); if (actions.deselect) actions.deselect() }
       $('#panel-build').classList.toggle('hidden', !state.build); $('#panel-manage').classList.add('hidden')
       $('#btn-manage').classList.remove('on')
-      setBuildTab('psi', sim)
-      return
-    }
-    if (which === 'build') {
-      const already = state.build && state.buildTab === 'build'
-      const next = on ?? !already
-      state.build = next
-      state.manage = false
-      if (next && state.dev) { state.dev = null; $('#panel-dev').classList.add('hidden'); if (actions.deselect) actions.deselect() }
-      $('#panel-build').classList.toggle('hidden', !state.build); $('#panel-manage').classList.add('hidden')
-      $('#btn-manage').classList.remove('on')
-      setBuildTab('build', sim)
+      setBuildTab(which, sim)
       return
     }
     const next = on ?? !state[which]
@@ -597,8 +793,8 @@ export function createUI(text, actions) {
     state.manage = which === 'manage' ? next : false
     if (next && state.dev) { state.dev = null; $('#panel-dev').classList.add('hidden'); if (actions.deselect) actions.deselect() }
     $('#panel-build').classList.add('hidden'); $('#panel-manage').classList.toggle('hidden', !state.manage)
-    $('#btn-build').classList.remove('on'); $('#btn-psi').classList.remove('on'); $('#btn-manage').classList.toggle('on', state.manage)
-    state.panelT = 0; state.sig = ''; state.bsig = ''; state.psig = ''
+    $('#btn-build').classList.remove('on'); $('#btn-psi').classList.remove('on'); $('#btn-allies').classList.remove('on'); $('#btn-manage').classList.toggle('on', state.manage)
+    state.panelT = 0; state.sig = ''; state.bsig = ''; state.psig = ''; state.asig = ''
     if (state.manage && sim) sim.stats.manage = 1
   }
   function closePanels() { openPanel('build', false); showDevice(null) }
@@ -637,20 +833,21 @@ export function createUI(text, actions) {
     $('#treasure-how').textContent = how === 'dealer' ? t('treasure_dealer' + suf, { name: t('name_dealer' + dealer) }) : t('treasure_self' + suf)
     show('#treasure', true)
   }
-  const AWAKE_ORBS = ['🔮', '✨', '💜']
-  function showAwake(page) {
+  const AWAKE_ORBS = { psi: ['🔮', '✨', '💜'], ai: ['🤖', '⚡', '👑'] }
+  function showAwake(page, kind = 'psi') {
     if (page == null || page === false) { state.awake = null; show('#awake', false); return }
     const i = Math.max(0, Math.min(2, page | 0))
-    state.awake = i
+    state.awake = { i, kind }
     show('#awake', true)
     const stage = $('#awake-stage')
-    stage.className = 'awake-stage p' + i
-    $('#awake-orb').textContent = AWAKE_ORBS[i]
-    $('#awake-tag').textContent = t('awake_tag_' + (i + 1))
-    const h = $('#awake-title'); h.textContent = t('awake_title_' + (i + 1)); h.classList.remove('in'); void h.offsetWidth; h.classList.add('in')
-    const p = $('#awake-text'); p.textContent = t('awake_text_' + (i + 1)); p.classList.remove('in'); void p.offsetWidth; p.classList.add('in')
+    stage.className = 'awake-stage ' + (kind === 'ai' ? 'ai' + i : 'p' + i)
+    $('#awake-orb').textContent = (AWAKE_ORBS[kind] || AWAKE_ORBS.psi)[i]
+    const pfx = kind === 'ai' ? 'ai_awake_' : 'awake_'
+    $('#awake-tag').textContent = t(pfx + 'tag_' + (i + 1))
+    const h = $('#awake-title'); h.textContent = t(pfx + 'title_' + (i + 1)); h.classList.remove('in'); void h.offsetWidth; h.classList.add('in')
+    const p = $('#awake-text'); p.textContent = t(pfx + 'text_' + (i + 1)); p.classList.remove('in'); void p.offsetWidth; p.classList.add('in')
     $('#awake-page').textContent = `${i + 1} / 3`
-    $('#btn-awake-ok').textContent = t(i === 2 ? 'awake_ok' : 'intro_next')
+    $('#btn-awake-ok').textContent = t(i === 2 ? (kind === 'ai' ? 'ai_ok' : 'awake_ok') : 'intro_next')
   }
   function creditLine(small, main) {
     const c = $('#credit-line')

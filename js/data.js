@@ -43,8 +43,8 @@ export const ASM_RECIPES = [
   { id: 'molotov', in: [[11, 2]], out: 14, time: 3 },                   // oil only
 ]
 export const recipesOf = (kind) => (kind === 'press' ? PRESS_RECIPES : kind === 'decL' ? REFINERY_RECIPES : ASM_RECIPES)
-export const isCrane = (d) => d.kind === 'crane' || d.kind === 'bigCrane'
-export const isCannon = (d) => d.kind === 'cannon' || d.kind === 'longCannon'
+export const isCrane = (d) => d.kind === 'crane' || d.kind === 'bigCrane' || d.kind === 'hyperCrane'
+export const isCannon = (d) => d.kind === 'cannon' || d.kind === 'longCannon' || d.kind === 'hyperCannon'
 export const isHopper = (d) => d.kind === 'hopper' || d.kind === 'hopper2'
 export const isBeltId = (id) => id === 'belt' || id === 'belt2'
 export const isBelt = (d) => isBeltId(d.kind)
@@ -53,7 +53,7 @@ export const isBelt = (d) => isBeltId(d.kind)
 export function infuseCostOf(d) {
   const k = typeof d === 'string' ? d : d.kind
   if (k === 'belt' || k === 'belt2' || k === 'hopper' || k === 'hopper2' || k === 'extractor') return 1
-  if (k === 'crane' || k === 'bigCrane' || k === 'cannon' || k === 'longCannon' || k === 'robovac' || k === 'omniVac') return 12
+  if (k === 'crane' || k === 'bigCrane' || k === 'hyperCrane' || k === 'cannon' || k === 'longCannon' || k === 'hyperCannon' || k === 'robovac' || k === 'omniVac') return 12
   return 6
 }
 
@@ -98,6 +98,8 @@ export const STALL_X = [-10, 0, 10]
 // The hand-over point is beside the stall, so it can be reached from the mountains (north) and from the factory floor (south).
 export const DEALERS = STALL_X.map((x, m) => ({ mat: m, x: x - 0.5, z: -14.6, ix: x + 3.5, iz: -13.6, hx: x + 2.1, hz: -12.7 }))
 export const MYSTIC_POS = { x: -20.5, z: -14.6, hx: -18.2, hz: -12.7 }   // mysterious old man's shop (Loop 2+)
+export const AI_BOT_POS = { x: 8.5, z: -19.5 }                           // AI companion robot (Loop 3+)
+export const AI_STALL_POS = { x: 22.0, z: -20.5, hx: 20.0, hz: -18.5 }   // AI Robo-Medal & Education Stall (Loop 3+)
 export const FLOOR = { x0: -30, x1: 30, z0: -6.5, z1: 16 }   // factory floor: decomposers, furnaces and the whole production line go here
 export const WORKBENCH = { x: 27.5, z: -11.5 }
 export const BUTTON_POS = { x: 19.5, z: -12.5 }
@@ -128,8 +130,10 @@ export const SPEC = {
   hopper2: { cap: 90, zone: 2.2, r: 1.7, solid: 1.2, anchored: 1 },
   cannon: { cap: 32, rate: 0.6, batch: 4, min: 8, max: 30, zone: 2.0, r: 1.7, solid: 1.2, anchored: 1 },
   longCannon: { cap: 48, rate: 0.6, batch: 6, min: 8, max: 1e9, zone: 2.3, r: 2.1, solid: 1.5, anchored: 1 },
+  hyperCannon: { cap: 120, rate: 0.35, batch: 16, min: 8, max: 1e9, zone: 2.5, r: 2.3, solid: 1.6, anchored: 1 },
   crane: { scoop: 8, reach: 11, r: 1.9, solid: 1.4 },
   bigCrane: { scoop: 20, reach: 22, r: 2.6, solid: 2.0 },
+  hyperCrane: { scoop: 48, reach: 34, r: 2.8, solid: 2.0 },
   robovac: { mobile: 1, vcap: 4, speed: 4.2, rate: 2.5, r: 0.8 },     // used robo vac: half of what it used to hold
   omniVac: { mobile: 1, vcap: 48, speed: 13, rate: 16, r: 1.1 },      // super robo vac: twice the capacity and speed
 }
@@ -156,13 +160,15 @@ export const PSI = {
   infuseDroneCapMult: 2, // drones & hoppers: 2x capacity
   infuseCarrierSpd: 1.5, // carriers: extra 1.5x speed on top of 4x
   infuseDropMult: 1.2,   // processors/presses/refineries: 1.2x 想い & 愛 drop rate
+  explosion: { baseN: 1600, cd: 12 },   // Grand Magic "Explosion" (Loop 3 blueprint + 愛)
   upgrades: [
-    { id: 'dur', cur: 'omoi', max: 10, costs: [9, 15, 24, 36, 54, 78, 108, 150, 210, 285] },
-    { id: 'pow', cur: 'omoi', max: 10, costs: [12, 21, 33, 48, 72, 102, 144, 195, 270, 360] },
+    { id: 'dur', cur: 'omoi', max: 10, costs: [9, 15, 24, 36, 54, 78, 108, 150, 210, 285, 380, 500, 650, 840, 1080] },
+    { id: 'pow', cur: 'omoi', max: 10, costs: [12, 21, 33, 48, 72, 102, 144, 195, 270, 360, 480, 640, 840, 1100, 1420] },
     { id: 'rng', cur: 'omoi', max: 6, costs: [15, 30, 54, 90, 150, 240] },
     { id: 'infuse', cur: 'ai', max: 1, costs: [2] },
     { id: 'overdrive', cur: 'ai', max: 1, costs: [3] },
     { id: 'auto', cur: 'ai', max: 1, costs: [5] },
+    { id: 'explosion', cur: 'ai', max: 1, costs: [8], bp: 'explosion' },
   ],
 }
 
@@ -202,6 +208,62 @@ export const BUILDS = [
   { id: 'omniVac', max: 6, cost: C(220, 220, 280, 0, 4, 2), grow: 1.35, place: 'none', req: ['autoCarrier', 1] },
   { id: 'furnace', max: 2, cost: C(500, 500, 500, 0, 0, 4, 0, 2), grow: 2.5, place: 'spot', req: ['omniVac', 1] },
   { id: 'turbo', max: 5, cost: C(250, 250, 250, 0, 3, 3, 0, 0), grow: 2, place: 'none', req: ['furnace', 1] },
+  // Loop 3 blueprint-exclusive hyper equipment (discovered by Lv 6+ Curse Shop workers)
+  { id: 'hyperCrane', max: 4, cost: C(350, 350, 300, 0, 8, 4, 0, 1), grow: 1.4, place: 'spot', loop: 3, bp: 'hyperCrane' },
+  { id: 'hyperCannon', max: 4, cost: C(420, 420, 360, 0, 4, 8, 0, 1), grow: 1.4, place: 'spot', loop: 3, bp: 'hyperCannon' },
 ]
 
 export const TURBO_STEP = 0.3   // every turbo level makes robots and machines this much faster
+
+// Loop 3+ Part-Time Workers, Robo-ization, AI Education & Curse Blueprints (5 shops: 0 Silver, 1 Copper, 2 Plastic, 3 Curse, 4 AI Stall).
+// Shared global worker cap = 50 + sum(shop.lv - 1) * 2.
+// Direct hiring is capped at Lv 3 (min(3, shop.lv)); Lv 4+ must evolve organically via shift-end promotion!
+// ALL non-robo workers expire after shiftDur (45s). Lv 3+ workers can be Robo-ized using Robo-Medals (made at AI Stall)
+// to gain eternal life (never expire), at the trade-off that Robo-ized workers never promote/evolve further.
+export const MERCHANT = {
+  maxLv: 10,
+  maxHireLv: 3,
+  baseGlobalCap: 50,
+  capPerLevelUp: 2,
+  shiftDur: 45,              // seconds per shift for all non-robo workers (even Lv 10!)
+  basePromoteChance: 0.30,   // base 30% chance to promote on shift end
+  aiEduPromoteStep: 0.04,    // +4% promotion chance per AI Stall Lv above 1 (up to 66% at AI Lv 10)
+  basePromoteCap: 4,         // base promotion ceiling (AI Stall Lv 1 -> Lv 4; +1 per AI Stall Lv up to Lv 10)
+  caps: [12, 30, 60, 100, 150, 220, 320, 460, 650, 1000],
+  rateMult: [1, 2.2, 4, 7, 12, 20, 34, 55, 85, 130],
+  // Haul worker (shops 0..2) stats by worker level (1..10): Lv 1 ≈ crane+cannon (~200 items/min)
+  workerBatch: [12, 18, 26, 38, 55, 80, 115, 165, 230, 320],
+  workerGrab: [16, 24, 36, 52, 75, 110, 155, 220, 300, 420],
+  workerSpeed: [15, 18, 21, 24, 27, 30, 34, 38, 42, 48],
+  // Passive shopkeeper production from Lv 4+ (shopkeeper stays at stall)
+  shopGenRate: [0, 0, 0, 4, 9, 18, 35, 65, 115, 200],
+  // Shop 3 (Curse Merchant) worker production: Lv 1 lots of basic mats, Lv 2+ composite/circuits, Lv 4+ cores/ai, Lv 6+ blueprints & research!
+  curseInterval: [2.0, 1.7, 1.45, 1.2, 0.95, 0.78, 0.62, 0.48, 0.36, 0.26],
+  curseMatAmt: [10, 18, 30, 48, 75, 115, 175, 260, 390, 580],
+  curseOmoiChance: [0.22, 0.32, 0.42, 0.52, 0.64, 0.76, 0.88, 1.0, 1.0, 1.0],
+  curseOmoiAmt: [1, 1, 2, 2, 3, 4, 5, 7, 9, 12],
+  curseGoodsChance: [0, 0.06, 0.12, 0.19, 0.27, 0.36, 0.46, 0.57, 0.70, 0.85],   // Lv 2+ gears, circuits, molotovs
+  curseCoreChance: [0, 0, 0, 0.04, 0.08, 0.14, 0.21, 0.30, 0.42, 0.58],          // Lv 4+ cores
+  curseLoveChance: [0, 0, 0, 0.015, 0.03, 0.055, 0.085, 0.12, 0.17, 0.24],       // Lv 4+ 愛
+  curseBpChance: [0, 0, 0, 0, 0, 0.05, 0.09, 0.14, 0.20, 0.28],                  // Lv 6+ Blueprints (Hyper Crane/Cannon, Explosion, Curse Tome)
+  aiResearchRate: [0, 0, 0, 0, 0, 1.4, 2.8, 5.2, 9.0, 15.0],                     // Lv 6+ research pts/s
+  // Shop 4 (AI Stall) worker production: Robo-Medals + Education Power (boosts promotion rate & cap across all shops!)
+  aiMedalInterval: [14, 11, 8.5, 6.5, 5.0, 3.8, 2.9, 2.2, 1.6, 1.1],
+  // Hire cost for direct hire (Lv 1, Lv 2, Lv 3 only — Lv 4+ cannot be hired directly!)
+  hireCosts: [
+    { mat: 30, omoi: 0 },   // Lv 1 派遣バイト
+    { mat: 65, omoi: 0 },   // Lv 2 ベテラン派遣
+    { mat: 120, omoi: 0 },  // Lv 3 リーダー
+  ],
+  // Robo-ization cost (available for any worker Lv >= 3): eternal life, stops further evolution
+  roboCost: (lv) => ({ medals: Math.max(1, (lv | 0) - 2), mat: (lv | 0) * 40 }),
+}
+
+export const RESEARCH = {
+  maxLv: 15,
+  capStep: 2,      // +2 max build cap per research level for machines (cranes, cannons, drones, etc.)
+  perfStep: 0.15,  // +15% global machine speed/performance per research level
+  rangeStep: 0.08, // +8% crane & cannon range per research level
+  psiStep: 0.15,   // +15% psychokinesis output & energy/regen per research level
+  costFor: (lv) => Math.round(30 * Math.pow(1.4, lv)),
+}

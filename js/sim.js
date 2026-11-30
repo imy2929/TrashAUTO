@@ -5,10 +5,10 @@
 // every mover sends its junk (to) and which materials it handles (filter). What an inlet accepts follows from the
 // chain behind it, so junk never enters a route that cannot process it.
 import {
-  ITEM_TYPES, TREASURE, MOUNTAINS, DEALERS, MYSTIC_POS, FLOOR, SPAWN, BOUNDS, BUTTON_POS, WORKBENCH, AUTO,
+  ITEM_TYPES, TREASURE, MOUNTAINS, DEALERS, MYSTIC_POS, AI_BOT_POS, AI_STALL_POS, FLOOR, SPAWN, BOUNDS, BUTTON_POS, WORKBENCH, AUTO,
   SPEC, PLAYER, BUILDS, TURBO_STEP, BLAST, BELT_COST, BELT2_COST, CLEAR_BONUS, UNLOCK_AT, profile, wobble,
   NM, NS, NC, JUNK_TYPES, recipesOf, isCrane, isCannon, isHopper, isBelt, isBeltId, MOLOTOV,
-  PSI, actualMult, dispPerActual, infuseCostOf,
+  PSI, MERCHANT, RESEARCH, actualMult, dispPerActual, infuseCostOf,
 } from './data.js'
 
 const MAT = ITEM_TYPES.map((t) => t.mat)
@@ -147,7 +147,11 @@ export function buildCost(sim, def, o) {
   const k = Math.pow(def.grow || 1, buildCount(sim, def.id))
   return def.cost.map((c) => Math.round(c * k))
 }
-export function buildVisible(sim, def) { return (!def.stage || sim.stage >= def.stage) && (!def.req || buildCount(sim, def.req[0]) >= def.req[1]) }
+export function buildVisible(sim, def) {
+  if (def.loop && sim.loop < def.loop) return false
+  if (def.bp && !(sim.blueprints && sim.blueprints[def.bp])) return false
+  return (!def.stage || sim.stage >= def.stage) && (!def.req || buildCount(sim, def.req[0]) >= def.req[1])
+}
 export function canAfford(sim, cost) { return cost.every((c, m) => sim.mats[m] >= c) }
 
 // ---------------------------------------------------------------- devices
@@ -175,9 +179,9 @@ function addDev(sim, kind, x, z, o = {}) {
     if (kind === 'drone') { d.v.job = null; d.v.scanT = 0 }
   }
   if (isBeltId(kind)) { d.x2 = o.x2; d.z2 = o.z2; d.len = hyp(o.x2 - x, o.z2 - z); d.items = []; d.from = 0 }
-  if (kind === 'cannon' || kind === 'longCannon') { d.shots = []; d.cool = 0 }
+  if (kind === 'cannon' || kind === 'longCannon' || kind === 'hyperCannon') { d.shots = []; d.cool = 0 }
   if (kind === 'extractor') { d.src = 0; d.t = 0 }
-  if (kind === 'crane' || kind === 'bigCrane') { d.m = -1; d.st = 'idle'; d.t = 0; d.hold = []; d.aim = 0; d.scanT = 0 }
+  if (kind === 'crane' || kind === 'bigCrane' || kind === 'hyperCrane') { d.m = -1; d.st = 'idle'; d.t = 0; d.hold = []; d.aim = 0; d.scanT = 0 }
   if (S.mobile) { d.m = o.m ?? -1; d.cargo = []; d.st = 'toM'; d.actT = 0; d.idleT = 0; if (kind === 'omniVac') { d.to = AUTO; d.autoDst = 0 } }
   sim.devs.push(d); sim.byId.set(d.id, d); sim.dirty = true
   return d
@@ -336,11 +340,16 @@ function fixedColliders(loop = 1) {
     list.push({ x: MYSTIC_POS.x, z: MYSTIC_POS.z, r: 2.1 })
     list.push({ x: MYSTIC_POS.hx, z: MYSTIC_POS.hz, r: 1.6, soft: true })
   }
+  if (loop >= 3) {
+    list.push({ x: AI_STALL_POS.x, z: AI_STALL_POS.z, r: 2.1 })
+    list.push({ x: AI_STALL_POS.hx, z: AI_STALL_POS.hz, r: 1.6, soft: true })
+  }
   return list
 }
 const FIXED1 = fixedColliders(1)
 const FIXED2 = fixedColliders(2)
-const fixedOf = (sim) => (sim.loop >= 2 ? FIXED2 : FIXED1)
+const FIXED3 = fixedColliders(3)
+const fixedOf = (sim) => (sim.loop >= 3 ? FIXED3 : sim.loop >= 2 ? FIXED2 : FIXED1)
 
 /**
  * Can this be put here? Returns '' or the reason (a dictionary key suffix).
@@ -397,10 +406,13 @@ function craneMountain(sim, x, z, mask = ALL, reach = SPEC.crane.reach) {
   return best
 }
 
-/** Effective crane/machine reach (cursed cranes reach 1.5x farther). */
-export const devReach = (d) => (SPEC[d.kind].reach || 0) * (isCrane(d) && d.cursed ? PSI.infuseRangeMult : 1)
-/** Effective cannon max range (cursed cannons shoot 1.5x farther). */
-export const devMaxRange = (d) => (SPEC[d.kind].max || 0) * (isCannon(d) && d.cursed ? PSI.infuseRangeMult : 1)
+/** Research multipliers (range & Curse Power). */
+export const researchRangeMult = (sim) => (sim && sim.research ? 1 + sim.research.lv * RESEARCH.rangeStep : 1)
+export const researchPsiMult = (sim) => (sim && sim.research ? 1 + sim.research.lv * RESEARCH.psiStep : 1)
+/** Effective crane/machine reach (cursed cranes reach 1.5x farther; research boosts crane reach). */
+export const devReach = (d, sim = null) => (SPEC[d.kind].reach || 0) * (isCrane(d) && d.cursed ? PSI.infuseRangeMult : 1) * (isCrane(d) ? researchRangeMult(sim) : 1)
+/** Effective cannon max range (cursed cannons shoot 1.5x farther; research boosts cannon range). */
+export const devMaxRange = (d, sim = null) => (SPEC[d.kind].max || 0) * (isCannon(d) && d.cursed ? PSI.infuseRangeMult : 1) * (isCannon(d) ? researchRangeMult(sim) : 1)
 /** Effective drone carry capacity (cursed drones carry 2x). */
 export const devVcap = (d) => (SPEC[d.kind].vcap || 0) * (d.kind === 'drone' && d.cursed ? PSI.infuseDroneCapMult : 1)
 
@@ -409,18 +421,25 @@ export function canTarget(sim, d, T) {
   if (!T || T === d || !isInlet(T)) return 'notInlet'
   if (isBelt(d) || d.proc || isHopper(d) || d.kind === 'extractor') return 'notInlet'
   const dist = hyp(T.ix - d.x, T.iz - d.z)
-  if (isCrane(d) && dist > devReach(d)) return 'far'
+  if (isCrane(d) && dist > devReach(d, sim)) return 'far'
   if (d.mach && dist > SPEC[d.kind].reach) return 'far'
-  if (isCannon(d) && (dist < SPEC[d.kind].min || dist > devMaxRange(d))) return dist < SPEC[d.kind].min ? 'near' : 'far'
+  if (isCannon(d) && (dist < SPEC[d.kind].min || dist > devMaxRange(d, sim))) return dist < SPEC[d.kind].min ? 'near' : 'far'
   return ''
 }
+
+export function buildMax(sim, def) {
+  if (!def) return 0
+  if (def.max <= 1 || def.max >= 90 || def.id === 'turbo') return def.max
+  return def.max + (sim.research ? sim.research.lv * RESEARCH.capStep : 0)
+}
+export const researchBoost = (sim) => (sim.research ? 1 + sim.research.lv * RESEARCH.perfStep : 1)
 
 /**
  * Builds one thing from the menu. o = { x, z, x2, z2, free }. Returns the new device (or true for upgrades), or null.
  */
 export function build(sim, id, o = {}) {
   const def = BUILDS.find((b) => b.id === id)
-  if (!def || !buildVisible(sim, def) || buildCount(sim, id) >= def.max) return null
+  if (!def || !buildVisible(sim, def) || buildCount(sim, id) >= buildMax(sim, def)) return null
   const P = sim.player
   if (def.place === 'none' && SPEC[id]) { o = { ...o, x: P.x + 1.2, z: P.z + 0.6 } } else if (def.place !== 'none') {
     if (o.x == null || canPlace(sim, id, o)) return null
@@ -551,13 +570,25 @@ function afterRemoval(sim, M) {
 
 // ---------------------------------------------------------------- curse power (Loop 2+)
 
-const devBoost = (sim, d) => sim.boost * (d && d.cursed ? PSI.infuseMult : 1)
+const devBoost = (sim, d) => sim.boost * researchBoost(sim) * (d && d.cursed ? PSI.infuseMult : 1)
 
-export const psiMaxEnergy = (sim) => PSI.baseEnergy + sim.psi.lvDur * 6
-export const psiRegen = (sim) => PSI.baseRegen + sim.psi.lvDur * 0.7
+export const psiMaxEnergy = (sim) => (PSI.baseEnergy + sim.psi.lvDur * 6) * researchPsiMult(sim)
+export const psiRegen = (sim) => (PSI.baseRegen + sim.psi.lvDur * 0.7) * researchPsiMult(sim)
 export const psiReach = (sim) => PSI.reachLevels[Math.min(PSI.reachLevels.length - 1, Math.max(0, sim.psi.lvRng | 0))]
-export const psiRate = (sim) => PSI.baseRate * Math.pow(1.14, sim.psi.lvPow) * (1 + sim.psi.lvRng * 0.14) * (sim.psi.overdrive ? 2.0 : 1)
+export const psiRate = (sim) => PSI.baseRate * Math.pow(1.14, sim.psi.lvPow) * (1 + sim.psi.lvRng * 0.14) * (sim.psi.overdrive ? 2.0 : 1) * researchPsiMult(sim)
 
+export function psiUpgradeVisible(sim, u) {
+  if (!u.bp) return true
+  return !!(sim.blueprints && sim.blueprints[u.bp]) || (u.id === 'explosion' && sim.psi.explosion)
+}
+export function psiUpgradeMax(sim, id) {
+  const def = PSI.upgrades.find((u) => u.id === id)
+  if (!def) return 0
+  if ((id === 'dur' || id === 'pow') && ((sim.blueprints && sim.blueprints.psiBook) || (sim.research && sim.research.lv >= 1))) {
+    return def.costs.length   // expanded from 10 to 15 via research / Curse Enhancement Blueprint!
+  }
+  return def.max
+}
 export function psiLevel(sim, id) {
   const P = sim.psi
   switch (id) {
@@ -567,14 +598,15 @@ export function psiLevel(sim, id) {
     case 'infuse': return P.infuse ? 1 : 0
     case 'overdrive': return P.overdrive ? 1 : 0
     case 'auto': return P.auto ? 1 : 0
+    case 'explosion': return P.explosion ? 1 : 0
     default: return 0
   }
 }
 export function psiUpgradeCost(sim, id) {
   const def = PSI.upgrades.find((u) => u.id === id)
-  if (!def) return null
+  if (!def || !psiUpgradeVisible(sim, def)) return null
   const lv = psiLevel(sim, id)
-  if (lv >= def.max) return null
+  if (lv >= psiUpgradeMax(sim, id)) return null
   return { cur: def.cur, cost: def.costs[lv] }
 }
 export function canAffordPsi(sim, id) {
@@ -592,8 +624,37 @@ export function buyPsiUpgrade(sim, id) {
   else if (id === 'infuse') P.infuse = true
   else if (id === 'overdrive') P.overdrive = true
   else if (id === 'auto') { P.auto = true; P.exhausted = false; P.energy = psiMaxEnergy(sim) }
+  else if (id === 'explosion') { P.explosion = true; P.exCd = 0 }
   emit(sim, { type: 'psiUpgrade', id })
   return true
+}
+export function castExplosion(sim) {
+  if (!sim.psi || !sim.psi.explosion) return 'noExplosion'
+  if (sim.psi.exCd > 0) return 'explosionCd'
+  const P = sim.player
+  const open = sim.mountains.filter((M) => M.unlocked && M.remaining > 0)
+  if (!open.length) return 'noMountain'
+  open.sort((a, b) => (hyp(a.x - P.x, a.z - P.z) - a.curR) - (hyp(b.x - P.x, b.z - P.z) - b.curR))
+  const M = open[0]
+  const power = Math.round(PSI.explosion.baseN * (1 + sim.psi.lvPow * 0.25) * researchPsiMult(sim))
+  const maxSafe = M.treasureAlive ? Math.max(0, M.treasureRank - M.removed) : M.remaining
+  const count = Math.min(power, maxSafe > 0 ? maxSafe : M.remaining)
+  if (count <= 0) return 'noMountain'
+  const idxs = []
+  let removed = 0
+  for (let j = 0; j < M.vn && removed < count; j++) {
+    if (!M.alive[j]) continue
+    while (M.stock[j] > 0 && removed < count) {
+      const gone = takeOff(M, j)
+      removed++
+      if (gone) idxs.push(j)
+    }
+  }
+  sim.psi.exCd = PSI.explosion.cd
+  sim.stats.blasted += removed
+  emit(sim, { type: 'blast', m: M.i, idxs, n: removed, x: M.x, z: M.z, explosion: true })
+  afterRemoval(sim, M)
+  return ''
 }
 export function unlockPsi(sim) {
   if (sim.psi.unlocked) return false
@@ -653,7 +714,8 @@ function stepProc(sim, p, dt) {
   p.reason = busy ? (p.buf.length >= p.cap ? 'queueFull' : 'working') : 'idle'
   if (!busy) { p.prog = 0; return }
   const rate = SPEC[p.kind].rate
-  p.prog += p.kind === 'dealer' ? dt : dt * devBoost(sim, p)
+  const dMult = p.kind === 'dealer' && sim.merchants && sim.merchants[p.mat] ? MERCHANT.rateMult[sim.merchants[p.mat].lv - 1] : 1
+  p.prog += p.kind === 'dealer' ? dt * dMult : dt * devBoost(sim, p)
   while (p.prog >= rate && p.buf.length) {
     p.prog -= rate
     const t = takeAt(p, 0)
@@ -1131,7 +1193,7 @@ function stepCrane(sim, d, dt) {
       d.scanT -= dt
       if (d.scanT > 0) break
       d.scanT = 0.5
-      const reach = devReach(d)
+      const reach = devReach(d, sim)
       const M = craneMountain(sim, d.x, d.z, mask, reach)
       if (!M) { d.reason = craneMountain(sim, d.x, d.z, ALL, reach) ? 'noItems' : 'noReach'; d.m = -1; break }
       d.m = M.i; d.st = 'grab'; d.t = 0.45; d.reason = 'sucking'
@@ -1587,6 +1649,587 @@ function stepCourier(sim, dt) {
   }
 }
 
+// ---------------------------------------------------------------- Loop 3+: AI Robot companion, Part-Time Workers, Robo-ization, AI Education & Blueprints
+
+export function nearAiBot(sim) {
+  return sim.loop >= 3 && sim.aiBot && hyp(sim.player.x - sim.aiBot.x, sim.player.z - sim.aiBot.z) < 3.4
+}
+export function wakeAiBot(sim) {
+  if (sim.loop < 3 || !sim.aiBot || sim.aiBot.active) return false
+  sim.aiBot.active = true
+  sim.aiBot.st = 'toM'
+  emit(sim, { type: 'aiWake' })
+  return true
+}
+
+export function maxTotalWorkers(sim) {
+  if (!sim.merchants) return MERCHANT.baseGlobalCap
+  let ups = 0
+  for (const m of sim.merchants) ups += Math.max(0, m.lv - 1)
+  return MERCHANT.baseGlobalCap + ups * MERCHANT.capPerLevelUp
+}
+export function totalWorkerCount(sim) { return sim.workers ? sim.workers.length : 0 }
+export function shopWorkerCount(sim, idx) {
+  if (!sim.workers) return 0
+  let n = 0
+  for (const w of sim.workers) if (w.shop === idx) n++
+  return n
+}
+export function aiEduLv(sim) { return sim.merchants && sim.merchants[4] ? sim.merchants[4].lv : 1 }
+export function promoteChance(sim) {
+  return Math.min(0.85, MERCHANT.basePromoteChance + (aiEduLv(sim) - 1) * MERCHANT.aiEduPromoteStep)
+}
+export function promoteCap(sim, shop = 0) {
+  const aiLv = aiEduLv(sim)
+  const base = Math.min(MERCHANT.maxLv, MERCHANT.basePromoteCap + (aiLv - 1))
+  if (shop === 4) return Math.min(MERCHANT.maxLv, Math.max(base, aiLv + 1))
+  return base
+}
+export function hireLevel(sim, idx) {
+  const m = sim.merchants && sim.merchants[idx]
+  if (!m) return 1
+  return Math.min(MERCHANT.maxHireLv, Math.max(1, m.lv))   // Lv 1..3 only; Lv 4+ must evolve organically!
+}
+export function hireCost(sim, idx) {
+  return MERCHANT.hireCosts[hireLevel(sim, idx) - 1]
+}
+export function canHireWorker(sim, idx) {
+  if (sim.loop < 3 || idx < 0 || idx > 4) return false
+  if (totalWorkerCount(sim) >= maxTotalWorkers(sim)) return false
+  const c = hireCost(sim, idx)
+  if (!c) return false
+  return sim.mats[0] >= c.mat && sim.mats[1] >= c.mat && sim.mats[2] >= c.mat && sim.psi.omoi >= c.omoi
+}
+export function roboCost(w) {
+  if (!w || w.lv < 3) return null
+  return MERCHANT.roboCost(w.lv)
+}
+export function canRoboizeWorker(sim, w) {
+  if (sim.loop < 3 || !w || w.robo || w.lv < 3) return false
+  const c = roboCost(w)
+  return !!c && sim.roboMedals >= c.medals && sim.mats[0] >= c.mat && sim.mats[1] >= c.mat && sim.mats[2] >= c.mat
+}
+export function roboizeWorker(sim, workerId) {
+  if (sim.loop < 3 || !sim.workers) return false
+  const w = sim.workers.find((x) => x.id === workerId)
+  if (!canRoboizeWorker(sim, w)) return false
+  const c = roboCost(w)
+  sim.roboMedals -= c.medals
+  sim.mats[0] -= c.mat; sim.mats[1] -= c.mat; sim.mats[2] -= c.mat
+  w.robo = true
+  w.life = Infinity   // eternal life! Never expires, never promotes/evolves further.
+  emit(sim, { type: 'workerRobo', w, shop: w.shop, lv: w.lv, x: w.x, z: w.z })
+  return true
+}
+function workerHomeSpot(shop, slot) {
+  if (shop === 3 || shop === 4) {
+    const P = shop === 3 ? MYSTIC_POS : AI_STALL_POS
+    const ring = Math.floor(slot / 6)
+    const k = slot % 6
+    const a = -0.3 + (k / 5) * (Math.PI + 0.6) + ring * 0.25
+    const r = 3.0 + ring * 1.65
+    return { x: P.hx + Math.cos(a) * r, z: P.hz + Math.sin(a) * r }
+  }
+  const D = DEALERS[shop]
+  const off = ((slot % 10) - 4.5) * 0.52
+  const row = Math.floor(slot / 10) * 0.9
+  return { x: D.ix + off, z: D.iz + 0.8 + row }
+}
+export function hireWorker(sim, idx, opts = {}) {
+  if (sim.loop < 3 || idx < 0 || idx > 4) return null
+  if (totalWorkerCount(sim) >= maxTotalWorkers(sim)) return null
+  const c = hireCost(sim, idx)
+  if (!c) return null
+  if (!opts.free) {
+    if (!canHireWorker(sim, idx)) return null
+    sim.mats[0] -= c.mat; sim.mats[1] -= c.mat; sim.mats[2] -= c.mat
+    sim.psi.omoi -= c.omoi
+  }
+  const used = new Set(sim.workers.filter((w) => w.shop === idx).map((w) => w.slot))
+  let slot = 0
+  while (used.has(slot)) slot++
+  const lv = hireLevel(sim, idx)
+  const pos = workerHomeSpot(idx, slot)
+  const w = {
+    id: sim.nextWorkerId++, shop: idx, lv, robo: false,
+    x: pos.x, z: pos.z, dir: 0, moving: false,
+    st: idx >= 3 ? 'ai' : 'toM', m: -1, cargo: [], grabAcc: 0,
+    actT: idx === 3 ? 0.4 + (slot % 4) * 0.25 : idx === 4 ? 1.5 + (slot % 5) * 0.4 : 0,
+    life: MERCHANT.shiftDur,
+    maxLife: MERCHANT.shiftDur, slot,
+  }
+  sim.workers.push(w)
+  emit(sim, { type: 'workerHire', w, shop: idx, lv, x: w.x, z: w.z })
+  return w
+}
+export function hireWorkers(sim, idx, count = 5) {
+  let n = 0
+  for (let i = 0; i < count; i++) {
+    if (!hireWorker(sim, idx)) break
+    n++
+  }
+  return n
+}
+function promoteWorker(sim, w) {
+  const cap = promoteCap(sim, w.shop)
+  if (w.robo || w.lv >= cap) return false
+  w.lv = Math.min(cap, w.lv + 1)
+  w.life = MERCHANT.shiftDur
+  w.maxLife = MERCHANT.shiftDur
+  const shop = sim.merchants[w.shop]
+  if (w.lv > shop.lv) {
+    shop.lv = w.lv
+    if (w.shop < 3 && sim.devs[w.shop]) sim.devs[w.shop].cap = MERCHANT.caps[w.lv - 1]
+    emit(sim, { type: 'merchantUp', idx: w.shop, lv: w.lv, x: shop.hx, z: shop.hz })
+  }
+  emit(sim, { type: 'workerPromote', w, shop: w.shop, lv: w.lv, x: w.x, z: w.z })
+  return true
+}
+const BP_ORDER = ['hyperCrane', 'hyperCannon', 'explosion', 'psiBook']
+function discoverBlueprint(sim, x, z) {
+  const next = BP_ORDER.find((k) => !sim.blueprints[k])
+  if (next) {
+    sim.blueprints[next] = true
+    if (next === 'psiBook') { sim.psi.omoi += 15; sim.psi.ai += 1 }
+    emit(sim, { type: 'blueprint', id: next, x, z })
+    return next
+  }
+  // All blueprints discovered: grant Curse Enhancement materials & research boost!
+  sim.psi.omoi += 20
+  sim.psi.ai += 1
+  addResearch(sim, 10)
+  emit(sim, { type: 'psiDrop', kind: 'ai', x, z })
+  return 'bundle'
+}
+function addResearch(sim, pts) {
+  if (!sim.research || sim.research.lv >= RESEARCH.maxLv || pts <= 0) return
+  sim.research.prog += pts
+  while (sim.research.lv < RESEARCH.maxLv && sim.research.prog >= sim.research.need) {
+    sim.research.prog -= sim.research.need
+    sim.research.lv++
+    sim.research.need = RESEARCH.costFor(sim.research.lv)
+    emit(sim, { type: 'researchUp', lv: sim.research.lv, x: MYSTIC_POS.hx, z: MYSTIC_POS.hz })
+  }
+}
+
+function stepAiBot(sim, dt) {
+  const A = sim.aiBot
+  if (sim.loop < 3 || !A || !A.active) return
+  const speed = PLAYER.speed * (sim.boots2 ? PLAYER.boots2 : sim.boots ? PLAYER.boots : 1)
+  const cap = bagCap(sim)
+  const pickInterval = sim.vacuum ? 1 / PLAYER.vacRate : PLAYER.handHold
+  const giveInterval = sim.vacuum ? 0.07 : 0.14
+  const pmask = [1, 1, 1, 0]
+  A.actT -= dt
+  A.moving = false
+  A.sucking = false
+  if (A.st === 'toM' || A.st === 'idle') {
+    let M = sim.mountains[A.m]
+    if (!M || !M.unlocked || !mountainHas(M, pmask)) {
+      let best = -1; let bd = 1e9
+      for (const N of sim.mountains) {
+        if (!N.unlocked || !mountainHas(N, pmask)) continue
+        const dd = hyp(N.x - A.x, N.z - A.z)
+        if (dd < bd) { bd = dd; best = N.i }
+      }
+      A.m = best
+      M = sim.mountains[A.m]
+    }
+    if (!M) { if (A.cargo.length) A.st = 'toT'; else A.st = 'idle'; return }
+    const dx = A.x - M.x; const dz = A.z - M.z
+    const d = hyp(dx, dz) || 1; const rr = M.curR + 1.0
+    if (d <= rr + 0.4) { A.st = 'suck'; A.actT = Math.min(A.actT, 0.1) }
+    else { A.moving = true; steerTo(sim, A, M.x + (dx / d) * rr, M.z + (dz / d) * rr, speed, dt, M.i) }
+  } else if (A.st === 'suck') {
+    const M = sim.mountains[A.m]
+    if (A.cargo.length >= cap || !M || !M.unlocked || !mountainHas(M, pmask)) { A.st = A.cargo.length ? 'toT' : 'toM'; A.autoDst = 0; return }
+    A.sucking = sim.vacuum
+    A.dir = Math.atan2(M.x - A.x, M.z - A.z)
+    if (A.actT <= 0) {
+      const it = pickItem(M, pmask, A.x, A.z, 0.8)
+      if (!it) { A.st = A.cargo.length ? 'toT' : 'toM'; A.autoDst = 0; return }
+      sim.stats.picked++
+      A.actT = pickInterval
+      emit(sim, { type: 'pick', m: M.i, idx: it.idx, item: it.type, by: A, gone: it.gone })
+      if (it.type === TREASURE) foundTreasure(sim, 'self')
+      else A.cargo.push(it.type)
+      afterRemoval(sim, M)
+    }
+  } else if (A.st === 'toT') {
+    if (!A.cargo.length) { A.st = 'toM'; A.autoDst = 0; return }
+    let T = sim.byId.get(A.autoDst)
+    if (!T || !A.cargo.some((t) => takes(T, t) && room(T, t))) {
+      T = null; let bs = 1e9
+      for (const t of A.cargo) {
+        const cand = bestImportantTarget(sim, t, A.x, A.z)
+        if (!cand) continue
+        const s = importantTier(cand) * 10000 + hyp(cand.ix - A.x, cand.iz - A.z)
+        if (s < bs) { bs = s; T = cand }
+      }
+      A.autoDst = T ? T.id : 0
+    }
+    if (!T) return
+    A.moving = true
+    if (steerTo(sim, A, T.ix, T.iz + 0.3, speed, dt)) { A.st = 'drop'; A.actT = 0.05 }
+  } else if (A.st === 'drop') {
+    if (!A.cargo.length) { A.autoDst = 0; A.st = 'toM'; return }
+    const T = sim.byId.get(A.autoDst)
+    if (!T || hyp(T.ix - A.x, T.iz - A.z) > 3.2) { A.st = 'toT'; return }
+    if (A.actT > 0) return
+    const k = A.cargo.findIndex((t) => takes(T, t) && room(T, t))
+    if (k < 0) { A.autoDst = 0; A.st = 'toT'; return }
+    const t = A.cargo.splice(k, 1)[0]
+    push(T, t)
+    A.actT = giveInterval
+    emit(sim, { type: 'give', fx: A.x, fz: A.z, fy: 1.0, node: T, item: t })
+  }
+}
+
+function findRimSpot(sim, id, M, extra) {
+  for (let k = 0; k < 28; k++) {
+    const a = Math.PI / 2 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.24
+    const o = { x: M.x + Math.cos(a) * (M.curR + extra), z: M.z + Math.sin(a) * (M.curR + extra) }
+    if (!canPlace(sim, id, o)) return o
+  }
+  return null
+}
+function findFloorSpot(sim, id) {
+  for (let z = FLOOR.z0 + 3; z < FLOOR.z1 - 4; z += 6) {
+    for (let x = FLOOR.x0 + 4; x < FLOOR.x1 - 3; x += 6) {
+      if (!canPlace(sim, id, { x, z })) return { x, z }
+    }
+  }
+  return null
+}
+function autoWireDevice(sim, d) {
+  if (d.kind === 'drone' || d.proc || isHopper(d) || isBelt(d) || d.kind === 'extractor') return false
+  if (d.kind === 'autoCarrier' || d.kind === 'omniVac') return setTo(sim, d, AUTO)
+  const cands = sim.devs.filter((T) => isInlet(T) && !canTarget(sim, d, T))
+  if (!cands.length) return false
+  if (d.mach) {
+    const outCat = ITEM_TYPES[recipesOf(d.kind)[d.recipe].out].mat
+    const T = cands.find((c) => c.acc[outCat])
+    return T ? setTo(sim, d, T.id) : false
+  }
+  cands.sort((a, b) => importantTier(a) - importantTier(b) || hyp(a.ix - d.x, a.iz - d.z) - hyp(b.ix - d.x, b.iz - d.z))
+  const T = cands.find((c) => c.acc[0] || c.acc[1] || c.acc[2] || c.acc[3]) || cands[0]
+  return T ? setTo(sim, d, T.id) : false
+}
+
+function runSilverSkill(sim, lv) {
+  // 1) Fix unwired / noTarget / noAccept machines
+  for (const d of sim.devs) {
+    if (d.fixed || d.proc || isHopper(d) || isBelt(d) || d.kind === 'extractor' || d.kind === 'drone') continue
+    if (!d.to || d.reason === 'noTarget' || d.reason === 'noAccept') {
+      if (autoWireDevice(sim, d)) { emit(sim, { type: 'merchantSkill', idx: 0, x: d.x, z: d.z }); return }
+    }
+  }
+  // 2) Reposition idle movable cranes onto an active open mountain
+  const activeM = sim.mountains.filter((M) => M.unlocked && M.remaining > 0).sort((a, b) => b.remaining - a.remaining)[0]
+  if (activeM) {
+    for (const d of sim.devs) {
+      if (isCrane(d) && (d.reason === 'noReach' || d.reason === 'noItems')) {
+        const o = findRimSpot(sim, d.kind, activeM, 2.0)
+        if (o && moveDev(sim, d, o)) { autoWireDevice(sim, d); emit(sim, { type: 'merchantSkill', idx: 0, x: d.x, z: d.z }); return }
+      }
+    }
+  }
+  // 3) Sweep stranded items from unwired pads/hoppers directly into valid consumers
+  let moved = 0; const lim = 12 * (lv - 5)
+  for (const d of sim.devs) {
+    if (d.proc || d.mach || !d.buf.length || (d.to && d.reason === 'working')) continue
+    for (let i = d.buf.length - 1; i >= 0 && moved < lim; i--) {
+      const t = d.buf[i]
+      const T = bestImportantTarget(sim, t, d.x, d.z)
+      if (T) { takeAt(d, i); push(T, t); moved++ }
+    }
+    if (moved > 0) { emit(sim, { type: 'merchantSkill', idx: 0, x: d.x, z: d.z }); return }
+  }
+}
+
+function runCopperSkill(sim) {
+  // 1) Auto-infuse uncursed machines if player has unlocked Curse-Infuse and has enough 想い
+  if (sim.psi.infuse) {
+    const prio = ['furnace', 'hyperCrane', 'bigCrane', 'crane', 'hyperCannon', 'longCannon', 'decS', 'decC', 'decP', 'drone', 'autoCarrier', 'omniVac', 'cannon', 'press', 'decL', 'assembler', 'belt2', 'belt']
+    for (const k of prio) {
+      const d = sim.devs.find((e) => e.kind === k && !e.cursed)
+      if (d && sim.psi.omoi >= infuseCostOf(d) && infuseDev(sim, d)) {
+        emit(sim, { type: 'merchantSkill', idx: 1, x: d.x, z: d.z })
+        return
+      }
+    }
+  }
+  // 2) Auto-build missing helpful machines if affordable & under max
+  const activeM = sim.mountains.filter((M) => M.unlocked && M.remaining > 0).sort((a, b) => b.remaining - a.remaining)[0]
+  const plan = ['decS', 'decC', 'decP', 'furnace', 'omniVac', 'hyperCrane', 'bigCrane', 'crane', 'autoCarrier', 'drone', 'robovac']
+  for (const id of plan) {
+    const def = BUILDS.find((b) => b.id === id)
+    if (!def || !buildVisible(sim, def) || buildCount(sim, id) >= buildMax(sim, def) || !canAfford(sim, buildCost(sim, def))) continue
+    let o = null
+    if (def.place === 'none') o = {}
+    else if (SPEC[id].floor || id === 'drone') o = findFloorSpot(sim, id)
+    else if (activeM) o = findRimSpot(sim, id, activeM, id === 'crane' || id === 'bigCrane' || id === 'hyperCrane' ? 2.0 : 4.2)
+    if (!o) continue
+    const r = build(sim, id, o)
+    if (r && r !== true) {
+      autoWireDevice(sim, r)
+      emit(sim, { type: 'merchantSkill', idx: 1, x: r.x, z: r.z })
+      return
+    }
+  }
+}
+
+function runPlasticSkill(sim, lv) {
+  // Auto-blast unneeded open mountains (prefer cleared-threshold / non-mega mountains first; safely uncover mega mountain without losing treasure)
+  const open = sim.mountains.filter((M) => M.unlocked && M.remaining > 0)
+  if (!open.length) return
+  const nonMega = open.filter((M) => M.i < MOUNTAINS.length - 1).sort((a, b) => a.remaining - b.remaining)
+  const M = nonMega[0] || open[0]
+  const blastN = [160, 360, 750, 1400, 2600][Math.min(4, lv - 6)]
+  const maxSafe = M.treasureAlive ? Math.max(0, M.treasureRank - M.removed) : M.remaining
+  const count = Math.min(blastN, maxSafe > 0 ? maxSafe : M.remaining)
+  if (count <= 0) return
+  const idxs = []
+  let removed = 0
+  for (let j = 0; j < M.vn && removed < count; j++) {
+    if (!M.alive[j]) continue
+    while (M.stock[j] > 0 && removed < count) {
+      const gone = takeOff(M, j)
+      removed++
+      if (gone) idxs.push(j)
+    }
+  }
+  sim.stats.blasted += removed
+  emit(sim, { type: 'blast', m: M.i, idxs, n: removed, x: M.x, z: M.z + M.curR * 0.5, merchant: true })
+  afterRemoval(sim, M)
+}
+
+function stepWorkers(sim, dt) {
+  if (sim.loop < 3 || !sim.workers || !sim.workers.length) return
+  const pChance = promoteChance(sim)
+  for (let wi = sim.workers.length - 1; wi >= 0; wi--) {
+    const w = sim.workers[wi]
+    // All non-robo workers expire after shiftDur (even Lv 10); Robo-ized workers have eternal life & never evolve.
+    if (!w.robo && Number.isFinite(w.life)) {
+      w.life -= dt
+      if (w.life <= 0) {
+        const cap = promoteCap(sim, w.shop)
+        if (w.lv < cap && Math.random() < pChance) {
+          promoteWorker(sim, w)
+        } else {
+          for (const t of w.cargo) {
+            if (t === TREASURE) { if (sim.treasure !== 'found') startCourier(sim, w.shop < 3 ? w.shop : 1) }
+            else spill(sim, t, w.x, w.z)
+          }
+          emit(sim, { type: 'workerLeave', shop: w.shop, lv: w.lv, x: w.x, z: w.z })
+          sim.workers.splice(wi, 1)
+          continue
+        }
+      }
+    }
+    const li = Math.min(MERCHANT.maxLv, Math.max(1, w.lv)) - 1
+    w.moving = false
+    if (w.shop === 3) {
+      // Curse Merchant Worker: Lv 1 lots of basic mats, Lv 2+ composites/circuits, Lv 4+ cores/love, Lv 6+ Blueprints & Research!
+      const spot = workerHomeSpot(3, w.slot)
+      if (hyp(w.x - spot.x, w.z - spot.z) > 0.25) {
+        w.moving = true
+        moveTo(w, spot.x, spot.z, 10, dt)
+      } else {
+        w.dir = Math.atan2(MYSTIC_POS.hx - w.x, MYSTIC_POS.hz - w.z)
+        w.actT -= dt
+        if (w.actT <= 0) {
+          w.actT = MERCHANT.curseInterval[li]
+          const amt = Math.max(2, Math.round(MERCHANT.curseMatAmt[li] / 3))
+          sim.mats[0] += amt; sim.mats[1] += amt; sim.mats[2] += amt
+          let rare = ''
+          if (Math.random() < MERCHANT.curseOmoiChance[li]) sim.psi.omoi += MERCHANT.curseOmoiAmt[li]
+          if (w.lv >= 2 && Math.random() < MERCHANT.curseGoodsChance[li]) {
+            const gSlot = 4 + Math.floor(Math.random() * 3)   // gear(4), circuit(5), molotov(6)
+            sim.mats[gSlot] += w.lv >= 7 ? 2 : 1
+            sim.stats.goods++
+            rare = 'good'
+          }
+          if (w.lv >= 4 && Math.random() < MERCHANT.curseCoreChance[li]) {
+            sim.mats[7] += 1   // core(7)
+            sim.stats.goods++
+            rare = 'core'
+          }
+          if (w.lv >= 4 && Math.random() < MERCHANT.curseLoveChance[li]) {
+            sim.psi.ai += 1
+            emit(sim, { type: 'psiDrop', kind: 'ai', x: w.x, z: w.z })
+            rare = 'ai'
+          }
+          if (w.lv >= 6 && Math.random() < MERCHANT.curseBpChance[li]) {
+            discoverBlueprint(sim, w.x, w.z)
+            rare = 'bp'
+          }
+          emit(sim, { type: 'aiGen', x: w.x, z: w.z, lv: w.lv, rare })
+        }
+        if (w.lv >= 6) addResearch(sim, MERCHANT.aiResearchRate[li] * dt)
+      }
+      continue
+    }
+    if (w.shop === 4) {
+      // AI Stall Worker: continuously produces Robo-Medals for Robo-ization (+ research at Lv 6+)!
+      const spot = workerHomeSpot(4, w.slot)
+      if (hyp(w.x - spot.x, w.z - spot.z) > 0.25) {
+        w.moving = true
+        moveTo(w, spot.x, spot.z, 10, dt)
+      } else {
+        w.dir = Math.atan2(AI_STALL_POS.hx - w.x, AI_STALL_POS.hz - w.z)
+        w.actT -= dt
+        if (w.actT <= 0) {
+          w.actT = MERCHANT.aiMedalInterval[li]
+          sim.roboMedals += w.lv >= 8 ? 2 : 1
+          emit(sim, { type: 'aiGen', x: w.x, z: w.z, lv: w.lv, rare: 'medal' })
+        }
+        if (w.lv >= 6) addResearch(sim, MERCHANT.aiResearchRate[li] * 0.4 * dt)
+      }
+      continue
+    }
+    // Shops 0..2: Part-Time Haul Worker (mountain -> stall)
+    const speed = MERCHANT.workerSpeed[li]
+    const batch = MERCHANT.workerBatch[li]
+    const grabRate = MERCHANT.workerGrab[li]
+    const prefMask = w.lv >= 4 ? [1, 1, 1, 0] : [w.shop === 0 ? 1 : 0, w.shop === 1 ? 1 : 0, w.shop === 2 ? 1 : 0, 0]
+    const anyMask = [1, 1, 1, 0]
+    const stall = sim.devs[w.shop]
+    if (w.st === 'toM') {
+      let M = sim.mountains[w.m]
+      if (!M || !M.unlocked || (!mountainHas(M, prefMask) && !mountainHas(M, anyMask))) {
+        let best = -1; let bd = 1e9
+        for (const N of sim.mountains) {
+          if (!N.unlocked || !mountainHas(N, prefMask)) continue
+          const dd = hyp(N.x - w.x, N.z - w.z)
+          if (dd < bd) { bd = dd; best = N.i }
+        }
+        if (best < 0) {
+          for (const N of sim.mountains) {
+            if (!N.unlocked || !mountainHas(N, anyMask)) continue
+            const dd = hyp(N.x - w.x, N.z - w.z)
+            if (dd < bd) { bd = dd; best = N.i }
+          }
+        }
+        w.m = best; M = sim.mountains[w.m]
+      }
+      if (!M) { if (w.cargo.length) w.st = 'toShop'; continue }
+      const dx = w.x - M.x; const dz = w.z - M.z
+      const d = hyp(dx, dz) || 1; const rr = M.curR + 1.0
+      if (d <= rr + 0.6) { w.st = 'grab'; w.grabAcc = 0 }
+      else { w.moving = true; steerTo(sim, w, M.x + (dx / d) * rr, M.z + (dz / d) * rr, speed, dt, M.i) }
+    } else if (w.st === 'grab') {
+      const M = sim.mountains[w.m]
+      if (w.cargo.length >= batch || !M || !M.unlocked || !mountainHas(M, anyMask)) {
+        w.st = w.cargo.length ? 'toShop' : 'toM'
+        continue
+      }
+      w.dir = Math.atan2(M.x - w.x, M.z - w.z)
+      w.grabAcc += grabRate * dt
+      const mask = mountainHas(M, prefMask) ? prefMask : anyMask
+      while (w.grabAcc >= 1 && w.cargo.length < batch && !mountainEmpty(M)) {
+        const it = pickItem(M, mask, w.x, w.z, 0.5)
+        if (!it) { w.grabAcc = 0; break }
+        w.grabAcc -= 1
+        sim.stats.picked++
+        if (it.gone) emit(sim, { type: 'pick', m: M.i, idx: it.idx, item: it.type, by: w, gone: true })
+        if (it.type === TREASURE) {
+          if (sim.treasure !== 'found') startCourier(sim, w.shop)
+        } else {
+          w.cargo.push(it.type)
+        }
+        afterRemoval(sim, M)
+      }
+      if (w.cargo.length >= batch) w.st = 'toShop'
+    } else if (w.st === 'toShop') {
+      if (!w.cargo.length) { w.st = 'toM'; continue }
+      w.moving = true
+      if (steerTo(sim, w, stall.ix, stall.iz + 0.5, speed, dt)) w.st = 'drop'
+    } else if (w.st === 'drop') {
+      if (!w.cargo.length) { w.st = 'toM'; continue }
+      w.dir = Math.atan2(stall.x - w.x, stall.z - w.z)
+      let shown = 0
+      while (w.cargo.length) {
+        const t = w.cargo.pop()
+        if (takes(stall, t) && room(stall, t)) {
+          push(stall, t)
+        } else {
+          const y = ITEM_TYPES[t].y
+          for (let k = 0; k < 3; k++) sim.mats[k] += y[k]
+          sim.stats.processed++
+          rollPsiDrops(sim, 1, stall.ix, stall.iz, 1)
+        }
+        if (shown < 3) {
+          shown++
+          emit(sim, { type: 'workerDrop', fx: w.x, fz: w.z, node: stall, item: t })
+        }
+      }
+      w.st = 'toM'
+    }
+  }
+}
+
+function stepMerchants(sim, dt) {
+  if (sim.loop < 3 || !sim.merchants) return
+  for (let idx = 0; idx < sim.merchants.length; idx++) {
+    const M = sim.merchants[idx]
+    // Shopkeepers always stay at their stalls (workers do the running!)
+    M.x = M.hx; M.z = M.hz; M.moving = false
+    if (M.lv < 4) continue
+    // Lv 4+: shopkeepers passively produce materials right from their stalls (AI Stall crafts passive Robo-Medals!)
+    const li = Math.min(MERCHANT.maxLv, M.lv) - 1
+    if (idx === 4) {
+      M.skillT -= dt
+      if (M.skillT <= 0) {
+        M.skillT = Math.max(3, 12 - M.lv)
+        sim.roboMedals++
+        emit(sim, { type: 'aiGen', x: M.hx, z: M.hz, lv: M.lv, rare: 'medal' })
+      }
+      continue
+    }
+    const gen = MERCHANT.shopGenRate[li]
+    if (gen > 0) {
+      M.acc = (M.acc || 0) + gen * dt
+      if (M.acc >= 1) {
+        const n = Math.floor(M.acc)
+        M.acc -= n
+        if (idx === 3) {
+          const each = Math.max(1, Math.round(n / 3))
+          sim.mats[0] += each; sim.mats[1] += each; sim.mats[2] += each
+        } else if (M.lv >= 6) {
+          sim.mats[idx] += n
+          const extra = Math.max(1, Math.floor(n / 2))
+          sim.mats[(idx + 1) % 3] += extra; sim.mats[(idx + 2) % 3] += extra
+        } else {
+          sim.mats[idx] += n
+        }
+      }
+    }
+    // Lv 6+: Unique Shop Specialties (triggered from the stall)
+    if (M.lv >= 6) {
+      M.skillT -= dt
+      if (idx === 3) {
+        addResearch(sim, MERCHANT.aiResearchRate[li] * 0.5 * dt)
+        M.aiT = (M.aiT || 0) - dt
+        if (M.skillT <= 0) {
+          M.skillT = 2.5
+          sim.psi.omoi += [2, 5, 10, 18, 30][Math.min(4, M.lv - 6)]
+          emit(sim, { type: 'merchantSkill', idx: 3, x: M.hx, z: M.hz })
+        }
+        if (M.aiT <= 0) {
+          M.aiT = [16, 13, 10, 8, 6][Math.min(4, M.lv - 6)]
+          sim.psi.ai += 1
+          emit(sim, { type: 'psiDrop', kind: 'ai', x: M.hx, z: M.hz })
+        }
+      } else if (M.skillT <= 0) {
+        if (idx === 0) { M.skillT = [6, 4.5, 3.2, 2.2, 1.4][Math.min(4, M.lv - 6)]; runSilverSkill(sim, M.lv) }
+        else if (idx === 1) { M.skillT = [7, 5.2, 3.8, 2.6, 1.8][Math.min(4, M.lv - 6)]; runCopperSkill(sim) }
+        else if (idx === 2) { M.skillT = [5, 3.8, 2.8, 1.9, 1.2][Math.min(4, M.lv - 6)]; runPlasticSkill(sim, M.lv) }
+      }
+    }
+  }
+}
+
 // ---------------------------------------------------------------- the world
 
 export function createSim(save, opts = {}) {
@@ -1598,7 +2241,18 @@ export function createSim(save, opts = {}) {
     stage: 1,   // 1 first mountain only, 2 the next three, 3 everything
     bag: [],
     vacuum: false, boots: false, boots2: false, pack2: false, turbo: 0, boost: 1, blastN: 0,
-    psi: { unlocked: false, energy: 0, exhausted: false, omoi: 0, ai: 0, lvDur: 0, lvPow: 0, lvRng: 0, infuse: false, overdrive: false, auto: false, pityAi: 0, active: false, beamM: -1, acc: 0 },
+    psi: { unlocked: false, energy: 0, exhausted: false, omoi: 0, ai: 0, lvDur: 0, lvPow: 0, lvRng: 0, infuse: false, overdrive: false, auto: false, explosion: false, exCd: 0, pityAi: 0, active: false, beamM: -1, acc: 0 },
+    aiBot: { active: false, x: AI_BOT_POS.x, z: AI_BOT_POS.z, dir: Math.PI, moving: false, sucking: false, st: 'idle', m: -1, cargo: [], actT: 0, autoDst: 0 },
+    merchants: [
+      ...DEALERS.map((p, i) => ({ idx: i, lv: 1, x: p.hx, z: p.hz, hx: p.hx, hz: p.hz, dir: 0.5, moving: false, m: -1, acc: 0, skillT: 2, aiT: 10, fxT: 0 })),
+      { idx: 3, lv: 1, x: MYSTIC_POS.hx, z: MYSTIC_POS.hz, hx: MYSTIC_POS.hx, hz: MYSTIC_POS.hz, dir: 0.4, moving: false, m: -1, acc: 0, skillT: 2, aiT: 10, fxT: 0 },
+      { idx: 4, lv: 1, x: AI_STALL_POS.hx, z: AI_STALL_POS.hz, hx: AI_STALL_POS.hx, hz: AI_STALL_POS.hz, dir: -0.4, moving: false, m: -1, acc: 0, skillT: 6, aiT: 10, fxT: 0 },
+    ],
+    workers: [],
+    nextWorkerId: 1,
+    roboMedals: 0,
+    blueprints: { hyperCrane: false, hyperCannon: false, explosion: false, psiBook: false },
+    research: { lv: 0, prog: 0, need: RESEARCH.costFor(0) },
     player: { x: SPAWN.x, z: SPAWN.z, dir: Math.PI, moving: false, sucking: false, pickT: 0, giveT: 0, near: -1, nearNode: 0 },
     mountains: MOUNTAINS.map((def, i) => makeMountain(def, i, loop)),
     devs: [], byId: new Map(), blasts: [],
@@ -1643,6 +2297,10 @@ export function step(sim, input, dt) {
     }
   }
   if (sim.blasts.length) stepBlasts(sim, dt)
+  if (sim.psi && sim.psi.exCd > 0) sim.psi.exCd = Math.max(0, sim.psi.exCd - dt)
+  stepAiBot(sim, dt)
+  stepWorkers(sim, dt)
+  stepMerchants(sim, dt)
   stepCourier(sim, dt)
   // a treasure that a machine picked up must not get lost on a route that leads nowhere
   if (sim.treasure === 'transit') { sim.treasureT += dt; if (sim.treasureT > 30) startCourier(sim, 1) }
@@ -1669,6 +2327,8 @@ export function toSave(sim) {
     if (sm === 3) return
     if (sm >= 0) mats[sm] += Math.floor(it.y[sm] / 2); else mats[it.mat] += 1
   }
+  if (sim.aiBot && sim.aiBot.cargo) for (const t of sim.aiBot.cargo) credit(t)
+  if (sim.workers) for (const w of sim.workers) for (const t of w.cargo) credit(t)
   const index = new Map(); sim.devs.forEach((d, i) => index.set(d.id, i))
   const devs = []
   for (const d of sim.devs) {
@@ -1690,7 +2350,13 @@ export function toSave(sim) {
   const P = sim.psi
   return {
     v: 5, loop: sim.loop, t: Math.round(sim.t), mats, bag: sim.bag.slice(), vac: sim.vacuum ? 1 : 0, bt: sim.boots ? 1 : 0, bt2: sim.boots2 ? 1 : 0, pk2: sim.pack2 ? 1 : 0, tb: sim.turbo, bl: sim.blastN,
-    psi: { u: P.unlocked ? 1 : 0, e: r1(P.energy), o: P.omoi, a: P.ai, d: P.lvDur, p: P.lvPow, r: P.lvRng, inf: P.infuse ? 1 : 0, ov: P.overdrive ? 1 : 0, au: P.auto ? 1 : 0, pit: P.pityAi },
+    psi: { u: P.unlocked ? 1 : 0, e: r1(P.energy), o: P.omoi, a: P.ai, d: P.lvDur, p: P.lvPow, r: P.lvRng, inf: P.infuse ? 1 : 0, ov: P.overdrive ? 1 : 0, au: P.auto ? 1 : 0, ex: P.explosion ? 1 : 0, pit: P.pityAi },
+    ai: sim.aiBot ? { a: sim.aiBot.active ? 1 : 0, x: r1(sim.aiBot.x), z: r1(sim.aiBot.z) } : undefined,
+    mr: sim.merchants ? sim.merchants.map((m) => m.lv) : undefined,
+    wk: sim.workers && sim.workers.length ? sim.workers.map((w) => ({ s: w.shop, l: w.lv, t: w.robo ? -1 : r1(w.life), sl: w.slot, rb: w.robo ? 1 : 0 })) : undefined,
+    rm: sim.roboMedals || 0,
+    bp: sim.blueprints ? { ...sim.blueprints } : undefined,
+    rs: sim.research ? { l: sim.research.lv, p: r1(sim.research.prog) } : undefined,
     devs,
     ms: sim.mountains.map((M) => {
       if (M.mult === 1) {
@@ -1725,8 +2391,46 @@ function applySave(sim, s) {
     Object.assign(sim.psi, {
       unlocked: !!q.u, energy: Math.max(0, q.e || 0), omoi: Math.max(0, q.o | 0), ai: Math.max(0, q.a | 0),
       lvDur: Math.max(0, q.d | 0), lvPow: Math.max(0, q.p | 0), lvRng: Math.max(0, q.r | 0),
-      infuse: !!q.inf, overdrive: !!q.ov, auto: !!q.au, pityAi: Math.max(0, q.pit | 0),
+      infuse: !!q.inf, overdrive: !!q.ov, auto: !!q.au, explosion: !!q.ex, exCd: 0, pityAi: Math.max(0, q.pit | 0),
     })
+  }
+  if (s.ai && sim.aiBot) {
+    sim.aiBot.active = !!s.ai.a
+    if (s.ai.x != null) sim.aiBot.x = s.ai.x
+    if (s.ai.z != null) sim.aiBot.z = s.ai.z
+    if (sim.aiBot.active) sim.aiBot.st = 'toM'
+  }
+  if (Array.isArray(s.mr) && sim.merchants) {
+    s.mr.forEach((lv, i) => {
+      if (!sim.merchants[i]) return
+      const v = Math.min(MERCHANT.maxLv, Math.max(1, lv | 0))
+      sim.merchants[i].lv = v
+      if (i < 3 && sim.devs[i]) sim.devs[i].cap = MERCHANT.caps[v - 1]
+    })
+  }
+  sim.roboMedals = Math.max(0, s.rm | 0)
+  if (s.bp && sim.blueprints) Object.assign(sim.blueprints, { hyperCrane: !!s.bp.hyperCrane, hyperCannon: !!s.bp.hyperCannon, explosion: !!s.bp.explosion, psiBook: !!s.bp.psiBook })
+  if (Array.isArray(s.wk)) {
+    for (const o of s.wk) {
+      const shop = Math.min(4, Math.max(0, o.s | 0))
+      const lv = Math.min(MERCHANT.maxLv, Math.max(1, o.l | 0))
+      const slot = Math.max(0, o.sl | 0)
+      const robo = !!o.rb
+      const pos = workerHomeSpot(shop, slot)
+      sim.workers.push({
+        id: sim.nextWorkerId++, shop, lv, robo,
+        x: pos.x, z: pos.z, dir: 0, moving: false,
+        st: shop >= 3 ? 'ai' : 'toM', m: -1, cargo: [], grabAcc: 0,
+        actT: shop >= 3 ? 0.5 : 0,
+        life: robo ? Infinity : Math.max(1, o.t > 0 ? o.t : MERCHANT.shiftDur),
+        maxLife: MERCHANT.shiftDur, slot,
+      })
+    }
+  }
+  if (s.rs && sim.research) {
+    sim.research.lv = Math.min(RESEARCH.maxLv, Math.max(0, s.rs.l | 0))
+    sim.research.prog = Math.max(0, s.rs.p || 0)
+    sim.research.need = RESEARCH.costFor(sim.research.lv)
   }
   const made = []
   ;(s.devs || []).forEach((o, i) => {

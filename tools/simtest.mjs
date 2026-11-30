@@ -3,11 +3,12 @@
 //   node tools/simtest.mjs --lazy     the bot never rearranges what it built
 //   node tools/simtest.mjs --units    small checks of belts, hoppers, cannons, drones, blasting and save / load
 import {
-  createSim, step, build, setRecipe, throwMolotov, buildCost, buildCount, buildVisible, canAfford, canPlace, canTarget, setTo, setFilter, setMountain, moveDev, removeDev,
+  createSim, step, build, setRecipe, throwMolotov, buildCost, buildCount, buildMax, buildVisible, canAfford, canPlace, canTarget, setTo, setFilter, setMountain, moveDev, removeDev,
   mountainHas, bagCap, takes, room, toSave, isInlet, totalRemaining, clogged,
-  nearMystic, unlockPsi, buyPsiUpgrade, infuseDev, psiRate, psiMaxEnergy, psiReach, displayCount, beltCost, devReach, devMaxRange, devVcap,
+  nearMystic, nearAiBot, wakeAiBot, maxTotalWorkers, totalWorkerCount, shopWorkerCount, hireLevel, hireCost, canHireWorker, hireWorker, hireWorkers, promoteChance, promoteCap, roboizeWorker, canRoboizeWorker, researchBoost, researchRangeMult, researchPsiMult,
+  unlockPsi, buyPsiUpgrade, psiUpgradeMax, infuseDev, castExplosion, psiRate, psiMaxEnergy, psiReach, displayCount, beltCost, devReach, devMaxRange, devVcap,
 } from '../js/sim.js'
-import { BUILDS, SPEC, FLOOR, DEALERS, MYSTIC_POS, ITEM_TYPES, PSI, recipesOf, infuseCostOf } from '../js/data.js'
+import { BUILDS, SPEC, FLOOR, DEALERS, MYSTIC_POS, AI_BOT_POS, MERCHANT, RESEARCH, ITEM_TYPES, PSI, recipesOf, infuseCostOf } from '../js/data.js'
 
 const idle = () => ({ mx: 0, mz: 0, action: false, actionPressed: false })
 const hyp = Math.hypot
@@ -412,6 +413,85 @@ if (process.argv.includes('--units')) {
     ov.cargo = [0, 0, 0]; ov.st = 'toT'; ov.autoDst = 0
     step(sim, idle(), 1 / 30)
     ok('omniVac AUTO targets Press first (Press -> Decomposer -> Hopper)', ov.to === -1 && ov.autoDst === pr.id, `to=${ov.to} autoDst=${ov.autoDst} pr=${pr.id}`)
+  }
+  {
+    // Loop 3: Shared 50+2*lvUp cap, Lv3 hire cap, Robo-ization (eternal life, no evolution), AI Stall medals+education, Curse Blueprints, Hyper Crane/Cannon, Explosion Grand Magic & Research
+    const sim = createSim(null, { loop: 3 })
+    ok('Loop 3 starts with 5 Lv1 shops, 0 workers, global cap 50', !sim.aiBot.active && sim.merchants.length === 5 && maxTotalWorkers(sim) === 50 && totalWorkerCount(sim) === 0)
+    sim.player.x = AI_BOT_POS.x; sim.player.z = AI_BOT_POS.z + 1.5
+    ok('nearAiBot & wakeAiBot activate AI robot', nearAiBot(sim) && wakeAiBot(sim) && sim.aiBot.active)
+    const beforeMats = sim.mats[0] + sim.mats[1] + sim.mats[2]
+    run(sim, 16)
+    ok('AI robot collects and delivers junk with hand gear', sim.mats[0] + sim.mats[1] + sim.mats[2] > beforeMats || sim.devs.slice(0, 3).some((d) => d.buf.length > 0))
+    sim.vacuum = true; sim.pack2 = true; sim.boots2 = true
+    ok('AI robot syncs capacity with player upgrades (48)', bagCap(sim) === 48)
+    // Shared global worker cap = 50 across all shops combined
+    sim.mats[0] = 200000; sim.mats[1] = 200000; sim.mats[2] = 200000
+    const w1 = hireWorker(sim, 0)
+    const pBefore = sim.stats.picked
+    run(sim, 15)
+    const rateMin = ((sim.stats.picked - pBefore) / 15) * 60
+    ok('Lv1 haul worker reaches crane+cannon throughput', !!w1 && rateMin >= 140, `rate=${rateMin.toFixed(0)}/min`)
+    // Fill global cap across multiple shops -> stops at 50!
+    hireWorkers(sim, 0, 20); hireWorkers(sim, 1, 20); hireWorkers(sim, 2, 20)
+    ok('global cap stops hiring at 50 across all shops', totalWorkerCount(sim) === 50 && !canHireWorker(sim, 3), `tot=${totalWorkerCount(sim)} cap=${maxTotalWorkers(sim)}`)
+    // Leveling up any shop raises global cap by +2 per level-up
+    sim.merchants[0].lv = 2; sim.merchants[4].lv = 3
+    ok('each shop level-up increases global worker cap by +2', maxTotalWorkers(sim) === 50 + (1 + 2) * 2, `cap=${maxTotalWorkers(sim)}`)
+    // Direct hiring is capped at Lv 3 even when shop is Lv 6!
+    sim.merchants[0].lv = 6
+    ok('direct hiring caps at Lv 3 (Lv 4+ must evolve organically)', hireLevel(sim, 0) === 3)
+    const hiredLv3 = hireWorker(sim, 0)
+    ok('hiring at Lv6 shop spawns a Lv3 worker', hiredLv3 && hiredLv3.lv === 3)
+    // AI Stall (shop 4) raises promotion chance and promotion cap & produces Robo-Medals
+    sim.workers.length = 0
+    sim.merchants[4].lv = 1
+    const ch1 = promoteChance(sim); const cap1 = promoteCap(sim, 0)
+    sim.merchants[4].lv = 7
+    const ch7 = promoteChance(sim); const cap7 = promoteCap(sim, 0)
+    ok('AI Stall level raises promotion chance & promotion cap (Lv4 -> Lv10)', ch7 > ch1 && cap1 === 4 && cap7 === 10, `ch=${(ch1 * 100).toFixed(0)}%->${(ch7 * 100).toFixed(0)}% cap=${cap1}->${cap7}`)
+    const aiW = hireWorker(sim, 4)
+    const med0 = sim.roboMedals
+    aiW.actT = 0.05; run(sim, 0.2)
+    ok('AI Stall worker produces Robo-Medals', sim.roboMedals > med0, `medals=${sim.roboMedals}`)
+    // Robo-ization: Lv < 3 cannot be robo-ized; Lv >= 3 gains eternal life & never evolves!
+    const lowW = hireWorker(sim, 1); lowW.lv = 2
+    ok('Lv2 worker cannot be Robo-ized', !canRoboizeWorker(sim, lowW))
+    sim.roboMedals = 10
+    const hiW = hireWorker(sim, 0); hiW.lv = 5
+    ok('Lv5 worker can be Robo-ized and gets eternal life', roboizeWorker(sim, hiW.id) && hiW.robo && !Number.isFinite(hiW.life))
+    // Even Lv10 non-robo worker expires; Robo-ized worker never expires & never promotes!
+    const lv10Normal = hireWorker(sim, 0); lv10Normal.lv = 10; lv10Normal.life = 0.05
+    run(sim, 0.2)
+    ok('non-robo Lv10 worker still expires while Robo-ized Lv5 worker stays eternal without evolving', !sim.workers.includes(lv10Normal) && sim.workers.includes(hiW) && hiW.lv === 5)
+    // Curse Shop (shop 3): Lv 1 basic mats, Lv 2+ composites, Lv 4+ cores, Lv 6+ Blueprints & Research!
+    const cW = hireWorker(sim, 3); cW.lv = 6; cW.life = 100
+    const origRand = Math.random
+    Math.random = () => 0.01   // triggers goods, core, love, and blueprint discovery!
+    for (let k = 0; k < 4; k++) { cW.actT = 0.02; run(sim, 0.08) }
+    Math.random = origRand
+    ok('Lv6+ Curse Shop workers discover all 4 Blueprints (Hyper Crane, Hyper Cannon, Explosion, Curse Tome)', sim.blueprints.hyperCrane && sim.blueprints.hyperCannon && sim.blueprints.explosion && sim.blueprints.psiBook)
+    // Hyper Crane & Hyper Cannon buildable in Loop 3 once blueprint discovered
+    const hcDef = BUILDS.find((b) => b.id === 'hyperCrane')
+    const hcnDef = BUILDS.find((b) => b.id === 'hyperCannon')
+    ok('Hyper Crane & Hyper Cannon visible after Blueprint discovery', buildVisible(sim, hcDef) && buildVisible(sim, hcnDef))
+    const M0 = sim.mountains[0]
+    const hCrane = build(sim, 'hyperCrane', { free: true, x: M0.x - 6, z: M0.z + M0.curR + 2.5 })
+    const hCannon = build(sim, 'hyperCannon', { free: true, x: M0.x + 6, z: M0.z + M0.curR + 5 })
+    ok('Hyper Crane & Hyper Cannon placed cleanly', !!hCrane && !!hCannon && SPEC.hyperCrane.reach === 34 && SPEC.hyperCannon.batch === 16)
+    // Research boosts machine caps, crane range, machine performance, AND Curse Power!
+    const rCap0 = buildMax(sim, hcDef); const rReach0 = devReach(hCrane, sim); const rPsi0 = psiRate(sim)
+    run(sim, 22)
+    ok('Research increases caps, crane range, machine speed, and Curse Power', sim.research.lv >= 1 && buildMax(sim, hcDef) > rCap0 && devReach(hCrane, sim) > rReach0 && researchBoost(sim) > 1 && psiRate(sim) > rPsi0 && psiUpgradeMax(sim, 'pow') === 15, `resLv=${sim.research.lv} reach=${rReach0.toFixed(1)}->${devReach(hCrane, sim).toFixed(1)}`)
+    // Grand Magic "Explosion": learned with 愛 after Blueprint discovery, obliterates mountain safely!
+    sim.psi.unlocked = true; sim.psi.ai = 20
+    ok('Grand Magic Explosion learned with 愛', buyPsiUpgrade(sim, 'explosion') && sim.psi.explosion)
+    const rem0 = M0.remaining
+    ok('castExplosion blasts massive junk safely', castExplosion(sim) === '' && M0.remaining <= rem0 - 1500, `${rem0} -> ${M0.remaining}`)
+    // Save / load preserves Loop 3 Robo-Medals, Blueprints, Robo-Workers, Explosion, 5 shops, and Research
+    const s = JSON.parse(JSON.stringify(toSave(sim)))
+    const sim2 = createSim(s)
+    ok('Loop 3 save/load keeps Robo-Medals, Blueprints, Robo-Workers, Explosion, and Research', sim2.roboMedals === sim.roboMedals && sim2.blueprints.hyperCrane && sim2.blueprints.explosion && sim2.psi.explosion && sim2.workers.some((w) => w.robo && w.lv === 5) && sim2.research.lv === sim.research.lv)
   }
   process.exit()
 }

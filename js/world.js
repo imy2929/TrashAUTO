@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js'
-import { TREASURE, DEALERS, MYSTIC_POS, FLOOR, WORKBENCH, BUTTON_POS, BOUNDS, MAT_COLORS, SPEC, AUTO, NM, JUNK_TYPES, PSI, devColor, profile, wobble, isCrane, isCannon, isHopper, isBelt, isBeltId } from './data.js'
+import { TREASURE, DEALERS, MYSTIC_POS, AI_STALL_POS, FLOOR, WORKBENCH, BUTTON_POS, BOUNDS, MAT_COLORS, SPEC, AUTO, NM, JUNK_TYPES, PSI, RESEARCH, devColor, profile, wobble, isCrane, isCannon, isHopper, isBelt, isBeltId } from './data.js'
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z)
 const easeOutBack = (t) => 1 + 2.7 * Math.pow(t - 1, 3) + 1.7 * Math.pow(t - 1, 2)
@@ -38,12 +38,14 @@ const MODELS = {
 // Upgraded devices reuse a base model, tinted and scaled.
 const VARIANT = {
   bigCrane: { tint: '#ffd98a', em: '#5a3a00', scale: 1.45 },
+  hyperCrane: { tint: '#ff90d8', em: '#5a0c48', scale: 1.75 },
   longCannon: { tint: '#b8c4ce', em: '#1c2a36', scale: 1.35 },
+  hyperCannon: { tint: '#ff9c6e', em: '#661a00', scale: 1.65 },
   hopper2: { tint: '#c8f4ec', em: '#0a4a44', scale: 1.15 },
   extractor: { tint: '#e3b544', em: '#2a1c00', scale: 0.82 },
   disposer: { tint: '#c9b8a6', em: '#5a2000', scale: 0.72 },
 }
-const MODEL_OF = { disposer: 'furnace', bigCrane: 'crane', longCannon: 'cannon', hopper2: 'hopper', extractor: 'press', carrier: 'carrier', autoCarrier: 'carrier', drone: 'drone', hopper: 'hopper', cannon: 'cannon', crane: 'crane', decS: 'decomposer', decC: 'decomposer', decP: 'decomposer', decL: 'refinery', press: 'press', assembler: 'assembler', depot: 'depot', furnace: 'furnace', blast: 'charge', robovac: 'robovac', omniVac: 'robovac' }
+const MODEL_OF = { disposer: 'furnace', bigCrane: 'crane', hyperCrane: 'crane', longCannon: 'cannon', hyperCannon: 'cannon', hopper2: 'hopper', extractor: 'press', carrier: 'carrier', autoCarrier: 'carrier', drone: 'drone', hopper: 'hopper', cannon: 'cannon', crane: 'crane', decS: 'decomposer', decC: 'decomposer', decP: 'decomposer', decL: 'refinery', press: 'press', assembler: 'assembler', depot: 'depot', furnace: 'furnace', blast: 'charge', robovac: 'robovac', omniVac: 'robovac' }
 
 // ------------------------------------------------------------------ junk item geometry (deliberate low poly)
 
@@ -579,13 +581,138 @@ export async function createWorld(canvas, onProgress) {
   mysticGroup.visible = false
   scene.add(mysticGroup)
   const mysticMixer = new THREE.AnimationMixer(mysticNpc)
+  const mysticActions = {}
   {
-    const idleClip = models.dealer0.animations.find((c) => c.name.toLowerCase().includes('idle'))
-    if (idleClip) mysticMixer.clipAction(idleClip).play()
+    const find = (...words) => models.dealer0.animations.find((c) => words.some((w) => c.name.toLowerCase().includes(w)))
+    for (const [k, clip] of Object.entries({ idle: find('idle'), run: find('run') || find('walk') })) {
+      if (clip) mysticActions[k] = mysticMixer.clipAction(clip)
+    }
+    if (mysticActions.idle) mysticActions.idle.play()
+  }
+  let mysticCurAct = mysticActions.idle
+  function playMystic(name, ts = 1) {
+    const next = mysticActions[name] || mysticActions.idle
+    if (!next) return
+    next.timeScale = ts
+    if (next === mysticCurAct) return
+    next.reset().play()
+    if (mysticCurAct) mysticCurAct.crossFadeTo(next, 0.16, false)
+    mysticCurAct = next
+  }
+  // AI Stall (Loop 3+ only: produces Robo-Medals & raises Education Power)
+  const aiStallGroup = new THREE.Group()
+  const aiStall = models.stall.pivot.clone(true)
+  recolorStall(aiStall, '#21b8d8')
+  aiStall.position.set(AI_STALL_POS.x, 0, AI_STALL_POS.z)
+  aiStallGroup.add(aiStall)
+  const aiStallRing = zoneRing(2.8, '#42d4f4'); aiStallRing.material.blending = THREE.AdditiveBlending
+  aiStallRing.position.set(AI_STALL_POS.hx, 0.04, AI_STALL_POS.hz)
+  aiStallGroup.add(aiStallRing)
+  const aiStallOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.36, 0), new THREE.MeshBasicMaterial({ color: '#7ceeff' }))
+  aiStallOrb.position.set(AI_STALL_POS.x, 3.4, AI_STALL_POS.z)
+  aiStallGroup.add(aiStallOrb)
+  aiStallGroup.visible = false
+  scene.add(aiStallGroup)
+
+  // Merchant level-up aura rings (for dealers 0..2 + mystic 3 + AI stall 4 in Loop 3+)
+  const merchantAuras = ['#c3ccd6', '#c8703a', '#35b8ac', '#c77dff', '#42d4f4'].map((col) => {
+    const r = zoneRing(1.6, col); r.material.blending = THREE.AdditiveBlending; r.visible = false; scene.add(r); return r
+  })
+  // AI Robot companion (Loop 3+ only)
+  const aiNpc = SkeletonUtils.clone(models.player.pivot)
+  aiNpc.traverse((n) => {
+    if (n.isMesh) {
+      n.material = n.material.clone()
+      n.material.color.lerp(new THREE.Color('#7ceeff'), 0.6)
+      n.material.emissive = new THREE.Color('#0c4f6b')
+      n.material.emissiveIntensity = 0.45
+    }
+  })
+  const aiOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), new THREE.MeshBasicMaterial({ color: '#7ceeff' }))
+  aiOrb.position.set(0, 2.2, 0)
+  aiNpc.add(aiOrb)
+  aiNpc.visible = false
+  scene.add(aiNpc)
+  const aiRing = zoneRing(1.5, '#66e3ff'); aiRing.material.blending = THREE.AdditiveBlending; aiRing.visible = false; scene.add(aiRing)
+  const aiMixer = new THREE.AnimationMixer(aiNpc)
+  const aiActions = {}
+  {
+    const find = (...words) => models.player.animations.find((c) => words.some((w) => c.name.toLowerCase().includes(w)))
+    for (const [k, clip] of Object.entries({ idle: find('idle'), run: find('run') || find('walk') })) {
+      if (clip) aiActions[k] = aiMixer.clipAction(clip)
+    }
+    if (aiActions.idle) aiActions.idle.play()
+  }
+  let aiCurAct = aiActions.idle
+  let aiYaw = Math.PI
+  function playAi(name, ts = 1) {
+    const next = aiActions[name] || aiActions.idle
+    if (!next) return
+    next.timeScale = ts
+    if (next === aiCurAct) return
+    next.reset().play()
+    if (aiCurAct) aiCurAct.crossFadeTo(next, 0.16, false)
+    aiCurAct = next
   }
   const psiPlayerRing = auraRing(1.9)
   psiPlayerRing.visible = false
   scene.add(psiPlayerRing)
+
+  // Part-time workers (Loop 3+): 3D character views per active sim.workers entry
+  const workerViews = new Map()
+  const workerOrbGeo = new THREE.OctahedronGeometry(0.18, 0)
+  const workerOrbMat = new THREE.MeshBasicMaterial({ color: '#7ceeff' })
+  const workerOrbGoldMat = new THREE.MeshBasicMaterial({ color: '#ffd166' })
+  function makeWorkerView(w) {
+    const srcKey = w.shop < 3 ? 'dealer' + w.shop : w.shop === 4 ? 'player' : 'dealer2'
+    const pivot = SkeletonUtils.clone(models[srcKey].pivot)
+    const tint = w.shop === 3 ? new THREE.Color('#7f5af0') : w.shop === 4 ? new THREE.Color('#42d4f4') : null
+    if (tint) {
+      pivot.traverse((n) => {
+        if (n.isMesh) {
+          n.material = n.material.clone()
+          n.material.color.lerp(tint, 0.55)
+          n.material.emissive = new THREE.Color(w.shop === 4 ? '#0a3a52' : '#201040')
+          n.material.emissiveIntensity = 0.4
+        }
+      })
+    }
+    const baseCol = w.shop < 3 ? MAT_COLORS[w.shop] : w.shop === 4 ? '#42d4f4' : '#c77dff'
+    const ringM = zoneRing(0.95, baseCol)
+    ringM.material.blending = THREE.AdditiveBlending
+    ringM.position.y = 0.05
+    pivot.add(ringM)
+    const orb = new THREE.Mesh(workerOrbGeo, w.robo ? workerOrbGoldMat : workerOrbMat)
+    orb.position.set(0, 2.05, 0)
+    orb.visible = w.shop >= 3 || !!w.robo
+    pivot.add(orb)
+    const mixer = new THREE.AnimationMixer(pivot)
+    const find = (...words) => models[srcKey].animations.find((c) => words.some((word) => c.name.toLowerCase().includes(word)))
+    const actions = {}
+    for (const [k, clip] of Object.entries({ idle: find('idle'), run: find('run') || find('walk') })) {
+      if (clip) actions[k] = mixer.clipAction(clip)
+    }
+    let cur = actions.idle
+    if (cur) cur.play()
+    function play(name, ts = 1) {
+      const next = actions[name] || actions.idle
+      if (!next) return
+      next.timeScale = ts
+      if (next === cur) return
+      next.reset().play()
+      if (cur) cur.crossFadeTo(next, 0.14, false)
+      cur = next
+    }
+    pivot.position.set(w.x, 0, w.z)
+    scene.add(pivot)
+    return { pivot, ringM, orb, mixer, play, yaw: w.dir || 0, lv: w.lv, robo: !!w.robo }
+  }
+  function dropWorkerView(id) {
+    const v = workerViews.get(id)
+    if (!v) return
+    scene.remove(v.pivot)
+    workerViews.delete(id)
+  }
 
   // ---- characters
   function setupCharacter(key) {
@@ -831,10 +958,13 @@ export async function createWorld(canvas, onProgress) {
       layout(M)
     }
     for (const id of [...views.keys()]) dropView(id)
+    for (const id of [...workerViews.keys()]) dropWorkerView(id)
     flyers.length = 0; debris.length = 0; fires.length = 0
     cam.first = true; cam.free = false; cam.shake = 0; cam.focus = null
     button.visible = buttonRing.visible = sim.phase === 'found'
     mysticGroup.visible = sim.loop >= 2
+    aiStallGroup.visible = aiNpc.visible = aiRing.visible = sim.loop >= 3
+    for (const r of merchantAuras) r.visible = false
     psiPlayerRing.visible = false
     player.pivot.visible = true
     todTarget = tod = progressOf(sim)
@@ -977,6 +1107,90 @@ export async function createWorld(canvas, onProgress) {
         audio.sfx('curse', 0.9, 0.05)
         break
       }
+      case 'aiWake': {
+        const A = sim.aiBot
+        ring(A.x, A.z, 9, 1.0, '#66e3ff')
+        sparkle(A.x, 1.4, A.z, '#66e3ff', 50, 7)
+        audio.sfx('aiBoot', 1, 0)
+        break
+      }
+      case 'merchantUp': {
+        const col = e.idx < 3 ? MAT_COLORS[e.idx] : '#d68cff'
+        ring(e.x, e.z, 7 + e.lv * 0.6, 0.9, col)
+        sparkle(e.x, 1.6, e.z, col, 35, 6)
+        sparkle(e.x, 1.6, e.z, '#ffd166', 25, 5)
+        audio.sfx('levelUp', 0.9, 0.05)
+        break
+      }
+      case 'merchantPick': {
+        const M = sim.mountains[e.m]
+        itemWorld(M, e.itemIdx, from)
+        if (e.gone !== false) removeInstance(M, e.itemIdx)
+        if (flyers.length < 280) {
+          const dst = e.node
+          const target = dst ? () => dropPoint(dst, tmpP, 0) : () => tmpP.set(e.x, 1.4, e.z)
+          flyers.push({ type: e.item, fx: from.x, fy: from.y + 0.3, fz: from.z, target, t: 0, dur: 0.42, h: 2.6, rot: Math.random() * 6, psi: e.idx === 3 })
+        }
+        if (Math.random() < 0.35) sparkle(e.x, 1.4, e.z, e.idx < 3 ? MAT_COLORS[e.idx] : '#d68cff', 3, 2.4)
+        break
+      }
+      case 'merchantSkill': {
+        const col = e.idx < 3 ? MAT_COLORS[e.idx] : '#d68cff'
+        sparkle(e.x, 1.8, e.z, col, 16, 4)
+        if (e.idx === 1 || e.idx === 0) ring(e.x, e.z, 5, 0.7, col)
+        break
+      }
+      case 'workerHire': {
+        const col = e.shop < 3 ? MAT_COLORS[e.shop] : '#7ceeff'
+        ring(e.x, e.z, 3.6, 0.65, col)
+        sparkle(e.x, 1.2, e.z, col, 14, 3.5)
+        audio.sfx(e.shop === 3 ? 'aiBoot' : 'build', 0.65, 0.08)
+        break
+      }
+      case 'workerPromote': {
+        ring(e.x, e.z, 6.2, 0.85, '#ffd166')
+        sparkle(e.x, 1.6, e.z, '#ffd166', 28, 5.5)
+        sparkle(e.x, 1.6, e.z, e.shop < 3 ? MAT_COLORS[e.shop] : '#d68cff', 16, 4.5)
+        audio.sfx('levelUp', 0.75, 0.1)
+        break
+      }
+      case 'workerLeave': {
+        puff(e.x, 0.9, e.z, '#d8cdb8', 6, 1.2)
+        break
+      }
+      case 'workerDrop': {
+        const T = e.node
+        from.set(e.fx, 1.1, e.fz)
+        fly(e.item, from, () => dropPoint(T, tmpP, 0), 0.28, 1.1)
+        break
+      }
+      case 'workerRobo': {
+        ring(e.x, e.z, 7.5, 0.95, '#42d4f4')
+        sparkle(e.x, 1.5, e.z, '#42d4f4', 36, 6)
+        sparkle(e.x, 1.5, e.z, '#ffd166', 24, 5)
+        audio.sfx('aiBoot', 1, 0)
+        break
+      }
+      case 'blueprint': {
+        ring(e.x, e.z, 11, 1.2, '#ffd166')
+        sparkle(e.x, 2.2, e.z, '#ffd166', 50, 7)
+        sparkle(e.x, 2.2, e.z, '#ff85d0', 35, 6)
+        audio.sfx('levelUp', 1, 0)
+        break
+      }
+      case 'aiGen': {
+        const col = e.rare === 'bp' ? '#ff85d0' : e.rare === 'core' ? '#ffd166' : e.rare === 'ai' ? '#ff85d0' : e.rare === 'medal' ? '#42d4f4' : e.rare === 'good' ? '#6dffb0' : '#7ceeff'
+        sparkle(e.x, 2.0, e.z, col, e.rare ? 12 : 3, e.rare ? 3.5 : 1.6)
+        if (e.rare) ring(e.x, e.z, 3.2, 0.55, col)
+        break
+      }
+      case 'researchUp': {
+        ring(e.x, e.z, 10, 1.1, '#7ceeff')
+        sparkle(e.x, 2.2, e.z, '#7ceeff', 45, 7)
+        sparkle(e.x, 2.2, e.z, '#ffd166', 30, 6)
+        audio.sfx('levelUp', 1, 0)
+        break
+      }
       case 'give': {
         const T = e.node
         from.set(e.fx, e.fy, e.fz)
@@ -1055,7 +1269,16 @@ export async function createWorld(canvas, onProgress) {
           e.idxs.forEach((j, k) => { if (k % step === 0) throwDebris(M, j, from, 0.8); removeInstance(M, j) })
           if (M.remaining === 0) { for (const m of pileMesh[M.i]) m.visible = false }
         }
-        if (e.molotov) {
+        if (e.explosion) {
+          // Grand Magic "Explosion": colossal crimson-gold magical shockwave!
+          explosion(e.x, e.z, 11)
+          ring(e.x, e.z, 26, 1.4, '#ff4d2e')
+          ring(e.x, e.z, 18, 1.1, '#ffd166')
+          sparkle(e.x, 3.5, e.z, '#ff6a1e', 80, 12)
+          sparkle(e.x, 3.5, e.z, '#ffd166', 60, 10)
+          cam.shake = Math.min(1, cam.shake + 0.85)
+          audio.sfx('explosion', 1, 0)
+        } else if (e.molotov) {
           // a smaller, fierier burst that keeps burning for a moment
           explosion(e.x, e.z, 2.5)
           for (let i = 0; i < 50; i++) { const a = Math.random() * 6.28; const u = Math.random() * 2.5; sparks.spawn(e.x + Math.cos(a) * u, 0.4, e.z + Math.sin(a) * u, Math.cos(a) * 2, 3 + Math.random() * 4, Math.sin(a) * 2, 0.8 + Math.random() * 0.6, 1.4, 0.3, '#ffd27a', '#ff4a14', 0.9, -1, 0.5) }
@@ -1118,6 +1341,7 @@ export async function createWorld(canvas, onProgress) {
     player.mixer.update(dt)
     dealers.forEach((d, m) => {
       const c = sim.courier
+      const mr = sim.loop >= 3 && sim.merchants ? sim.merchants[m] : null
       if (c.active && c.dealer === m) {
         d.pivot.position.set(c.x, 0, c.z)
         d.yaw = lerpAngle(d.yaw, c.dir || 0, Math.min(1, dt * 10)); d.pivot.rotation.y = d.yaw
@@ -1129,11 +1353,27 @@ export async function createWorld(canvas, onProgress) {
         d.yaw = lerpAngle(d.yaw, want, Math.min(1, dt * 5)); d.pivot.rotation.y = d.yaw
         d.play('idle', 1)
       }
+      if (mr && mr.lv >= 2) {
+        const a = merchantAuras[m]
+        a.visible = true
+        a.position.set(d.pivot.position.x, 0.06, d.pivot.position.z)
+        a.rotation.z += dt * (mr.lv >= 10 ? 2.4 : mr.lv >= 6 ? 1.5 : 0.8)
+        a.scale.setScalar((mr.lv >= 10 ? 1.45 : mr.lv >= 6 ? 1.15 : mr.lv >= 4 ? 0.95 : 0.75) * (1 + 0.06 * Math.sin(time * 5 + m)))
+        if (mr.lv >= 4 && Math.random() < dt * (mr.lv >= 10 ? 10 : 4)) sparks.spawn(d.pivot.position.x + (Math.random() - 0.5), 0.5 + Math.random(), d.pivot.position.z + (Math.random() - 0.5), 0, 1.6, 0, 0.55, 0.24, 0.03, mr.lv >= 10 ? '#ffd166' : MAT_COLORS[m], MAT_COLORS[m], 0.9, 0, 0)
+      } else merchantAuras[m].visible = false
       d.mixer.update(dt)
     })
     if (mysticGroup.visible) {
+      const mr = sim.loop >= 3 && sim.merchants ? sim.merchants[3] : null
+      mysticNpc.position.set(MYSTIC_POS.hx, 0, MYSTIC_POS.hz)
       const want = Math.hypot(P.x - MYSTIC_POS.hx, P.z - MYSTIC_POS.hz) < 12 ? Math.atan2(P.x - MYSTIC_POS.hx, P.z - MYSTIC_POS.hz) : 0.4
       mysticNpc.rotation.y = lerpAngle(mysticNpc.rotation.y, want, Math.min(1, dt * 5))
+      playMystic('idle', 1)
+      if (mr && mr.lv >= 2) {
+        const a = merchantAuras[3]
+        a.visible = true; a.position.set(MYSTIC_POS.hx, 0.06, MYSTIC_POS.hz); a.rotation.z -= dt * (mr.lv >= 10 ? 2.6 : 1.2)
+        a.scale.setScalar((mr.lv >= 10 ? 1.5 : mr.lv >= 6 ? 1.2 : 0.85) * (1 + 0.07 * Math.sin(time * 6)))
+      } else merchantAuras[3].visible = false
       mysticOrb.position.y = 2.35 + Math.sin(time * 3.5) * 0.16
       mysticOrb.rotation.y += dt * 2.2
       mysticRing.rotation.z += dt * 0.6
@@ -1143,6 +1383,31 @@ export async function createWorld(canvas, onProgress) {
         const a = Math.random() * 6.28; const rr = 0.6 + Math.random() * 1.8
         sparks.spawn(MYSTIC_POS.hx + Math.cos(a) * rr, 0.3, MYSTIC_POS.hz + Math.sin(a) * rr, 0, 1.4 + Math.random(), 0, 0.8 + Math.random() * 0.5, 0.25, 0.03, '#e0aaff', '#7b2cbf', 0.9, 0, 0)
       }
+    }
+    if (aiStallGroup.visible) {
+      aiStallOrb.position.y = 3.4 + Math.sin(time * 3.5) * 0.18
+      aiStallOrb.rotation.y += dt * 2.4
+      aiStallRing.rotation.z -= dt * 0.8
+      const mr4 = sim.merchants && sim.merchants[4]
+      if (mr4 && mr4.lv >= 2) {
+        const a = merchantAuras[4]
+        a.visible = true; a.position.set(AI_STALL_POS.hx, 0.06, AI_STALL_POS.hz); a.rotation.z += dt * 1.4
+        a.scale.setScalar((mr4.lv >= 10 ? 1.5 : mr4.lv >= 6 ? 1.2 : 0.9) * (1 + 0.06 * Math.sin(time * 5)))
+      } else merchantAuras[4].visible = false
+    }
+    if (aiNpc.visible && sim.aiBot) {
+      const A = sim.aiBot
+      aiNpc.position.set(A.x, 0, A.z)
+      aiYaw = lerpAngle(aiYaw, A.dir || 0, Math.min(1, dt * 12))
+      aiNpc.rotation.y = aiYaw
+      playAi(A.moving ? 'run' : 'idle', A.moving ? (sim.boots ? 1.5 : 1.15) : 1)
+      aiOrb.position.y = 2.2 + Math.sin(time * 4) * 0.12
+      aiOrb.rotation.y += dt * 3
+      aiRing.position.set(A.x, 0.05, A.z)
+      aiRing.rotation.z += dt * (A.active ? 1.4 : 0.5)
+      aiRing.material.opacity = A.active ? 0.45 : 0.7 + 0.25 * Math.sin(time * 4)
+      aiMixer.update(dt)
+      if (A.active && Math.random() < dt * 8) sparks.spawn(A.x + (Math.random() - 0.5) * 0.6, 0.4 + Math.random(), A.z + (Math.random() - 0.5) * 0.6, 0, 1.2, 0, 0.45, 0.2, 0.03, '#a0f4ff', '#35b8ac', 0.85, 0, 0)
     }
     const psiOn = !opts.cinematic && sim.psi && sim.psi.active
     psiPlayerRing.visible = !!psiOn
@@ -1174,6 +1439,39 @@ export async function createWorld(canvas, onProgress) {
 
     // devices
     for (const m of dyn) m.count = 0
+    // part-time workers (Loop 3+)
+    if (sim.workers) {
+      const aliveW = new Set(sim.workers.map((w) => w.id))
+      for (const id of [...workerViews.keys()]) if (!aliveW.has(id)) dropWorkerView(id)
+      for (const w of sim.workers) {
+        let wv = workerViews.get(w.id)
+        if (!wv) { wv = makeWorkerView(w); workerViews.set(w.id, wv) }
+        wv.pivot.position.set(w.x, 0, w.z)
+        wv.yaw = lerpAngle(wv.yaw, w.dir || 0, Math.min(1, dt * 12))
+        wv.pivot.rotation.y = wv.yaw
+        const sc = 0.84 + Math.min(9, w.lv - 1) * 0.025
+        wv.pivot.scale.setScalar(sc)
+        wv.play(w.moving ? 'run' : 'idle', w.moving ? Math.min(2.4, 1.3 + (w.lv - 1) * 0.12) : 1)
+        wv.ringM.rotation.z += dt * (w.robo ? 3.2 : w.lv >= 6 ? 2.2 : 1.0)
+        if (wv.lv !== w.lv || wv.robo !== !!w.robo) {
+          wv.lv = w.lv
+          wv.robo = !!w.robo
+          wv.ringM.material.color.set(w.robo ? '#42d4f4' : w.lv >= 10 ? '#ffd166' : w.lv >= 6 ? '#d68cff' : w.lv >= 2 ? '#ffe082' : w.shop < 3 ? MAT_COLORS[w.shop] : w.shop === 4 ? '#42d4f4' : '#7ceeff')
+          wv.orb.visible = w.shop >= 3 || w.robo
+          wv.orb.material = w.robo || w.lv >= 6 ? workerOrbGoldMat : workerOrbMat
+        }
+        if (wv.orb.visible) {
+          wv.orb.position.y = 2.05 + Math.sin(time * 4.5 + w.id) * 0.14
+          wv.orb.rotation.y += dt * (w.robo || w.lv >= 6 ? 4 : 2.2)
+        }
+        if (w.cargo && w.cargo.length) {
+          const cs = Math.cos(w.dir); const sn = Math.sin(w.dir)
+          const showN = Math.min(5, w.cargo.length)
+          for (let i = 0; i < showN; i++) dynPush(w.cargo[i], w.x + sn * 0.45, 0.95 + i * 0.24, w.z + cs * 0.45, 0, i * 1.4 + w.dir, 0, 0.56)
+        }
+        wv.mixer.update(dt)
+      }
+    }
     linkN = 0
     for (const [id] of views) if (!sim.byId.has(id)) dropView(id)
     for (const d of sim.devs) {
@@ -1316,7 +1614,7 @@ export async function createWorld(canvas, onProgress) {
       reachRing.visible = isCrane(sel) || !!sel.mach || sel.kind === 'cannon'
       reachRingCurse.visible = false
       if (reachRing.visible) {
-        const baseR = SPEC[sel.kind].reach || SPEC[sel.kind].max
+        const baseR = (SPEC[sel.kind].reach || SPEC[sel.kind].max) * (isCrane(sel) || sel.kind === 'cannon' ? (1 + (sim.research ? sim.research.lv * RESEARCH.rangeStep : 0)) : 1)
         const rangeUp = isCrane(sel) || sel.kind === 'cannon'
         const effR = rangeUp && sel.cursed ? baseR * PSI.infuseRangeMult : baseR
         reachRing.position.set(sel.x, 0.05, sel.z); reachRing.scale.setScalar(effR)
@@ -1360,6 +1658,11 @@ export async function createWorld(canvas, onProgress) {
     if (!sim.vacuum && !opts.cinematic) {
       const bx = P.x - Math.sin(player.yaw) * 0.32; const bz = P.z - Math.cos(player.yaw) * 0.32
       for (let i = 0; i < Math.min(8, sim.bag.length); i++) dynPush(sim.bag[i], bx, 1.0 + i * 0.24, bz, 0, i * 1.3 + player.yaw, 0.2 * Math.sin(i * 2.1), 0.62)
+    }
+    if (sim.loop >= 3 && sim.aiBot && sim.aiBot.active && !opts.cinematic) {
+      const A = sim.aiBot
+      const bx = A.x - Math.sin(aiYaw) * 0.32; const bz = A.z - Math.cos(aiYaw) * 0.32
+      for (let i = 0; i < Math.min(8, A.cargo.length); i++) dynPush(A.cargo[i], bx, 1.0 + i * 0.24, bz, 0, i * 1.3 + aiYaw, 0.2 * Math.sin(i * 2.1), 0.62)
     }
     for (let i = debris.length - 1; i >= 0; i--) {
       const d = debris[i]
