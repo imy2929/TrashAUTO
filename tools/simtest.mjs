@@ -64,10 +64,10 @@ if (process.argv.includes('--units')) {
     build(sim, 'cannon', { free: true, x: 50, z: 10 }); build(sim, 'autoCarrier', { free: true, x: 50, z: 0 })
     const drone = build(sim, 'drone', { free: true, x: M.x + 6, z: M.z + M.curR + 5 })
     ok('drone placed', !!drone)
-    setTo(sim, drone, sim.devs[2].id)
+    ok('a drone cannot be given a destination', setTo(sim, drone, sim.devs[2].id) === false)
     sim.player.x = drone.ix; sim.player.z = drone.iz; sim.bag = [4, 5, 4, 5, 0]
     run(sim, 25)
-    ok('drone carried plastic to the dealer, silver stays in the bag', sim.mats[2] > 0 && sim.bag.length === 1, sim.mats.join('/') + ' bag ' + sim.bag.join(''))
+    ok('drone found a place for plastic and silver by itself', sim.mats[2] > 0 && sim.bag.length === 0 && drone.buf.length === 0, sim.mats.join('/') + ' bag ' + sim.bag.join('') + ' pad ' + drone.buf.join(''))
     const left = M.remaining
     const b = build(sim, 'blast', { free: true, x: M.x, z: M.z + M.curR + 1 })
     run(sim, 4)
@@ -77,7 +77,10 @@ if (process.argv.includes('--units')) {
     run(sim2, 1)
     ok('save / load keeps devices and wiring', sim2.devs.length === sim.devs.length && sim2.devs.filter((d) => d.to > 0).length === sim.devs.filter((d) => d.to > 0).length, `${sim2.devs.length} devices, ${JSON.stringify(s).length} bytes`)
     ok('save / load keeps the mountains', totalRemaining(sim2) === totalRemaining(sim))
-    ok('move keeps a valid target', moveDev(sim, cannon, { x: cannon.x - 4, z: cannon.z + 1 }) && cannon.to === dec.id)
+    ok('a launcher cannot be moved once placed', moveDev(sim, cannon, { x: cannon.x - 4, z: cannon.z + 1 }) === false)
+    const hopX = build(sim, 'hopper', { free: true, x: 40, z: -20 })
+    ok('a hopper cannot be moved once placed', !!hopX && moveDev(sim, hopX, { x: 44, z: -20 }) === false)
+    ok('a crane can still be moved', moveDev(sim, crane, { x: crane.x - 1.5, z: crane.z }), canPlace(sim, 'crane', { x: crane.x - 1.5, z: crane.z }, crane))
   }
   {
     // opening: one mountain, then three, then all; liquid only in the late mountains
@@ -140,6 +143,38 @@ if (process.argv.includes('--units')) {
     ok('omni vac needs gears and batteries', !canAfford(sim, buildCost(sim, BUILDS.find((b) => b.id === 'omniVac'))))
     sim.mats[4] = 4; sim.mats[6] = 3
     ok('omni vac can be paid with goods', canAfford(sim, buildCost(sim, BUILDS.find((b) => b.id === 'omniVac'))))
+  }
+  {
+    // a robo vac moves on to the next mountain by itself
+    const sim = createSim(null)
+    for (const M of sim.mountains.slice(0, 4)) M.unlocked = true
+    sim.stage = 2; sim.vacuum = true
+    build(sim, 'carrier', { free: true, x: 9, z: -22 }); const dec = build(sim, 'decS', { free: true, x: -20, z: 0 })
+    const v = build(sim, 'robovac', { free: true }); setTo(sim, v, dec.id); setFilter(sim, v, 1, 0); setFilter(sim, v, 2, 0)
+    setMountain(sim, v, 0)
+    const M0 = sim.mountains[0]
+    for (let j = 0; j < M0.n; j++) if (M0.alive[j] && M0.types[j] < 2) { M0.alive[j] = 0; M0.remaining--; M0.remBy[0]-- }
+    run(sim, 30)
+    ok('robo vac went to another mountain when its own ran out of silver', v.m !== 0 && sim.mountains[v.m].unlocked && sim.mats[0] > 0, `m=${v.m} reason=${v.reason} mats=${sim.mats.join('/')}`)
+  }
+  {
+    // a drone picks up blocks from a press without a destination and brings them to an assembler that needs them
+    const sim = createSim(null)
+    sim.stage = 3
+    sim.vacuum = true; build(sim, 'carrier', { free: true, x: 9, z: -22 }); build(sim, 'decS', { free: true, x: -12, z: 10 }); build(sim, 'robovac', { free: true }); build(sim, 'robovac', { free: true }); { const M = sim.mountains[0]; build(sim, 'crane', { free: true, x: M.x - 5, z: M.z + M.curR + 2 }) } build(sim, 'cannon', { free: true, x: 40, z: -20 })
+    const pS = build(sim, 'press', { free: true, x: -24, z: -2 }); setRecipe(sim, pS, 0)
+    const asm = build(sim, 'assembler', { free: true, x: 20, z: 8 })
+    const dr = build(sim, 'drone', { free: true, x: 0, z: 12 })
+    const dep = build(sim, 'depot', { free: true, x: 26, z: -2 })
+    run(sim, 1)
+    ok('press without destination waits for a drone', pS.reason !== 'noTarget', pS.reason)
+    sim.player.x = pS.ix; sim.player.z = pS.iz; sim.bag = [0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1]
+    run(sim, 12)
+    sim.player.x = asm.ix; sim.player.z = asm.iz; sim.bag = [9, 9, 9, 9]
+    sim.player.x = 0; sim.player.z = 15
+    run(sim, 40)
+    ok('drone moved blocks from the press to the assembler', asm.done > 0 || asm.cnt[8] > 0, `asm cnt8=${asm.cnt[8]} done=${asm.done} press obuf=${pS.obuf.length}`)
+    void dep; void dr
   }
   process.exit()
 }

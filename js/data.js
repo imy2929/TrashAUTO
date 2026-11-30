@@ -1,16 +1,16 @@
 // Constants shared by the simulation, the renderer and the UI. No three.js here (also used by node tests).
 
-// Stock slots (sim.mats): 0 silver, 1 copper, 2 plastic, 3 liquid (junk materials), 4 gear, 5 circuit, 6 battery, 7 core (goods).
+// Stock slots (sim.mats): 0 silver, 1 copper, 2 plastic, 3 oil (junk materials), 4 gear, 5 circuit, 6 battery, 7 core (goods).
 export const NM = 4   // junk materials
 export const NS = 8   // stock slots
 export const NC = 12  // item categories: 0-3 junk by main material, 4-7 goods, 8-11 blocks (8 + material)
-export const MAT_IDS = ['silver', 'copper', 'plastic', 'liquid']
-export const MAT_COLORS = ['#c3ccd6', '#c8703a', '#35b8ac', '#a47cff']
+export const MAT_IDS = ['silver', 'copper', 'plastic', 'oil']
+export const MAT_COLORS = ['#c3ccd6', '#c8703a', '#35b8ac', '#c9a227']
 export const CAT_COLORS = [...MAT_COLORS, '#ffd166', '#7ddc8a', '#ffe14d', '#f4a6ff', ...MAT_COLORS]
 export const GOOD_ICONS = ['⚙', '▦', '▮', '◆']
 export const AUTO = -1   // destination of an auto carrier: it chooses the best place for every item
 
-// y = [silver, copper, plastic, liquid] one item gives. mat = its category (see NC).
+// y = [silver, copper, plastic, oil] one item gives. mat = its category (see NC).
 export const ITEM_TYPES = [
   { id: 'can', mat: 0, y: [4, 0, 2, 0] },
   { id: 'gear', mat: 0, y: [6, 2, 0, 0] },
@@ -18,12 +18,12 @@ export const ITEM_TYPES = [
   { id: 'pipe', mat: 1, y: [2, 6, 0, 0] },
   { id: 'bottle', mat: 2, y: [2, 0, 4, 0] },
   { id: 'bucket', mat: 2, y: [0, 2, 6, 0] },
-  { id: 'drum', mat: 3, y: [2, 0, 0, 6] },      // liquid junk: only in the mountains that open last
-  { id: 'tank', mat: 3, y: [0, 0, 2, 6] },
+  { id: 'oilDrum', mat: 3, y: [2, 0, 0, 6] },   // oil junk: only in the mountains that open last
+  { id: 'oilCan', mat: 3, y: [0, 0, 2, 6] },
   { id: 'silverBlock', mat: 8, y: [4, 0, 0, 0] },  // made by presses
   { id: 'copperBlock', mat: 9, y: [0, 4, 0, 0] },
   { id: 'plasticBlock', mat: 10, y: [0, 0, 4, 0] },
-  { id: 'liquidCell', mat: 11, y: [0, 0, 0, 4] },
+  { id: 'oilCell', mat: 11, y: [0, 0, 0, 4] },
   { id: 'gearPart', mat: 4, y: [0, 0, 0, 0] },    // made by assemblers
   { id: 'circuit', mat: 5, y: [0, 0, 0, 0] },
   { id: 'battery', mat: 6, y: [0, 0, 0, 0] },
@@ -97,10 +97,10 @@ export const SPEC = {
   furnace: { proc: 1, mat: -1, rate: 0.08, cap: 120, zone: 2.8, solid: 2.2, r: 2.7, floor: 1, front: 3.6 },
   carrier: { mover: 1, vcap: 8, speed: 5, cap: 30, zone: 1.9, r: 1.9 },
   autoCarrier: { mover: 1, vcap: 30, speed: 8.5, cap: 60, zone: 2.1, r: 2.1 },
-  drone: { mover: 1, fly: 1, vcap: 6, speed: 15, cap: 24, zone: 1.7, r: 1.6 },
+  drone: { mover: 1, fly: 1, vcap: 6, speed: 13, cap: 24, zone: 1.7, r: 1.6 },
   belt: { speed: 3.5, gap: 0.75, min: 3, max: 45, cap: 4, zone: 1.5, r: 0 },
-  hopper: { cap: 60, zone: 2.0, r: 1.5, solid: 1.1 },
-  cannon: { cap: 24, rate: 0.4, min: 8, max: 110, zone: 2.0, r: 1.7, solid: 1.2 },
+  hopper: { cap: 60, zone: 2.0, r: 1.5, solid: 1.1, anchored: 1 },
+  cannon: { cap: 24, rate: 0.4, min: 8, max: 110, zone: 2.0, r: 1.7, solid: 1.2, anchored: 1 },
   crane: { scoop: 8, reach: 11, r: 1.9, solid: 1.4 },
   robovac: { mobile: 1, vcap: 8, speed: 4.2, rate: 2.5, r: 0.8 },
   omniVac: { mobile: 1, vcap: 24, speed: 6.5, rate: 8, r: 1.1 },

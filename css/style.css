@@ -274,9 +274,9 @@ body.tooling canvas#game { cursor: crosshair; }
 @media (max-width: 1180px) { body.tooling #tool { top: 58px; } }
 @media (max-width: 760px) { body.tooling #tool { top: 122px; } #goal { top: 122px; } }
 
-/* ---------- late game: liquid, goods and the production line */
-:root { --liquid: #a47cff; }
-[data-m="3"] { --c: var(--liquid); }
+/* ---------- late game: oil, goods and the production line */
+:root { --oil: #c9a227; }
+[data-m="3"] { --c: var(--oil); }
 .mat.extra { min-width: 0; padding: 3px 10px 3px 7px; }
 .mat.extra b { font-size: 16px; }
 .gicon { font-style: normal; font-size: 17px; line-height: 1; width: 20px; text-align: center; color: var(--c, var(--ink)); text-shadow: 1px 1px 0 var(--ink), -1px 1px 0 var(--ink), 1px -1px 0 var(--ink), -1px -1px 0 var(--ink); }
@@ -286,3 +286,4 @@ body.tooling canvas#game { cursor: crosshair; }
 #mats { flex-wrap: wrap; max-width: min(560px, 62vw); row-gap: 6px; }
 @media (max-width: 1180px) { body.has-goods #goal { top: 100px; } body.has-goods.tooling #tool { top: 100px; } }
 @media (max-width: 760px) { body.has-goods #goal, body.has-goods.tooling #tool { top: 150px; } #mats { max-width: 58vw; } }
+.anchored { font-size: 11.5px; font-weight: 700; color: #7a5a12; background: #fff1c7; border: 2px solid #e2c068; border-radius: 8px; padding: 3px 8px; }

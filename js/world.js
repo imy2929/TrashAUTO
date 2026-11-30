@@ -97,20 +97,20 @@ function itemGeometries() {
     tint(new THREE.TorusGeometry(0.262, 0.03, 4, 8).rotateX(Math.PI / 2).translate(0, 0.18, 0), '#59d6ca'),
     tint(new THREE.TorusGeometry(0.25, 0.02, 3, 6, Math.PI).translate(0, 0.19, 0), '#c8703a'),
   ])
-  // liquid junk
+  // oil junk: a black oil drum with amber bands, and an amber jerrycan
   const drum = join([
-    tint(new THREE.CylinderGeometry(0.22, 0.22, 0.5, 8), '#7a4fd6'),
-    tint(new THREE.CylinderGeometry(0.235, 0.235, 0.07, 8).translate(0, 0.12, 0), '#5b36a8'),
-    tint(new THREE.CylinderGeometry(0.235, 0.235, 0.07, 8).translate(0, -0.12, 0), '#5b36a8'),
-    tint(new THREE.CylinderGeometry(0.17, 0.17, 0.04, 8).translate(0, 0.26, 0), '#d9c9ff'),
-    tint(new THREE.CylinderGeometry(0.05, 0.05, 0.08, 6).translate(0.08, 0.3, 0), '#f4ead2'),
+    tint(new THREE.CylinderGeometry(0.22, 0.22, 0.5, 8), '#2b2f36'),
+    tint(new THREE.CylinderGeometry(0.235, 0.235, 0.06, 8).translate(0, 0.13, 0), '#c9a227'),
+    tint(new THREE.CylinderGeometry(0.235, 0.235, 0.06, 8).translate(0, -0.13, 0), '#c9a227'),
+    tint(new THREE.CylinderGeometry(0.2, 0.2, 0.03, 8).translate(0, 0.26, 0), '#5a6068'),
+    tint(new THREE.CylinderGeometry(0.045, 0.045, 0.06, 6).translate(0.09, 0.29, 0), '#d8dde2'),
+    tint(new THREE.SphereGeometry(0.1, 6, 3, 0, Math.PI * 2, 0, Math.PI / 2).scale(1.6, 0.25, 1).translate(-0.04, 0.27, 0.05), '#14161a'),
   ])
   const tank = join([
-    tint(new THREE.CylinderGeometry(0.17, 0.17, 0.46, 8).rotateZ(Math.PI / 2), '#a47cff'),
-    tint(new THREE.SphereGeometry(0.17, 8, 5).translate(0.23, 0, 0), '#8a5cf0'),
-    tint(new THREE.SphereGeometry(0.17, 8, 5).translate(-0.23, 0, 0), '#8a5cf0'),
-    tint(new THREE.CylinderGeometry(0.19, 0.19, 0.05, 8).rotateZ(Math.PI / 2), '#ffd166'),
-    tint(new THREE.CylinderGeometry(0.05, 0.05, 0.1, 6).translate(0, 0.19, 0), '#f4ead2'),
+    tint(new THREE.BoxGeometry(0.42, 0.46, 0.18), '#c9a227'),
+    tint(new THREE.BoxGeometry(0.3, 0.05, 0.2).translate(0, 0.0, 0), '#a5841b'),
+    tint(new THREE.BoxGeometry(0.22, 0.08, 0.06).translate(-0.05, 0.27, 0), '#2b2f36'),
+    tint(new THREE.CylinderGeometry(0.045, 0.045, 0.12, 6).rotateZ(-0.6).translate(0.16, 0.27, 0), '#2b2f36'),
   ])
   // blocks made by presses
   const block = (c1, c2) => join([
@@ -120,9 +120,9 @@ function itemGeometries() {
   ])
   const sBlock = block('#b9c3ce', '#e4eaf0'); const cBlock = block('#c06a34', '#e69a62'); const pBlock = block('#2fa99d', '#7fe0d4')
   const lCell = join([
-    tint(new THREE.CylinderGeometry(0.17, 0.17, 0.34, 8), '#a47cff'),
-    tint(new THREE.CylinderGeometry(0.18, 0.18, 0.06, 8).translate(0, 0.1, 0), '#ece3ff'),
-    tint(new THREE.CylinderGeometry(0.18, 0.18, 0.06, 8).translate(0, -0.1, 0), '#ece3ff'),
+    tint(new THREE.CylinderGeometry(0.17, 0.17, 0.34, 8), '#c9a227'),
+    tint(new THREE.CylinderGeometry(0.18, 0.18, 0.06, 8).translate(0, 0.1, 0), '#2b2f36'),
+    tint(new THREE.CylinderGeometry(0.18, 0.18, 0.06, 8).translate(0, -0.1, 0), '#2b2f36'),
     tint(new THREE.CylinderGeometry(0.06, 0.06, 0.08, 6).translate(0, 0.2, 0), '#ffd166'),
   ])
   // goods made by assemblers
@@ -943,6 +943,7 @@ export async function createWorld(canvas, onProgress) {
         audio.sfx('explosion', near(sim, e.x, e.z, 40) ? 0.8 : 0.35, 0)
         break
       }
+      case 'droneLoad': { const p = e.node; if (Math.random() < 0.5) sparkle(p.x, 2.2, p.z, '#7ddc8a', 3, 1.5); break }
       case 'crafted': { const p = e.node; sparkle(p.x, 2.4, p.z, devColor(p), 8, 2.5); puff(p.x, 2.2, p.z, '#efe6d2', 3, 1); if (near(sim, p.x, p.z, 14)) audio.sfx('place', 0.35, 0.2); break }
       case 'jam': { const p = e.node; sparkle(p.x, 2, p.z, '#ffd166', 40, 6); audio.sfx('notice', 1); break }
       case 'courier': audio.sfx('notice', 1); break
@@ -1048,11 +1049,11 @@ export async function createWorld(canvas, onProgress) {
         const c = d.v
         v.dir = lerpAngle(v.dir, c.dir, Math.min(1, dt * 8))
         const flying = S.fly && c.state !== 'idle'
-        const wantY = S.fly ? (c.state === 'idle' ? 0.05 : c.state === 'unload' ? 2.4 : 5.2) : 0
+        const wantY = S.fly ? (c.state === 'idle' ? 0.05 : c.state === 'unload' || c.state === 'load' ? 2.4 : 5.2) : 0
         v.y += (wantY - v.y) * Math.min(1, dt * 3)
         const bob = S.fly ? (flying ? Math.sin(time * 5 + d.id) * 0.12 : 0) : c.state === 'idle' ? 0 : Math.abs(Math.sin(time * 14 + d.id)) * 0.04
         v.body.position.set(c.x, v.y + bob, c.z); v.body.rotation.y = v.dir
-        if (S.fly) v.body.rotation.x = c.state === 'go' || c.state === 'back' ? 0.18 : 0
+        if (S.fly) v.body.rotation.x = c.state === 'go' || c.state === 'back' || c.state === 'toSrc' || c.state === 'toDst' ? 0.18 : 0
         v.body.scale.setScalar((v.base || 1) * pop)
         if (v.stripe) v.stripe.material.color.set(d.to === AUTO ? '#ffd166' : matColor(d))
         const n = Math.min(12, d.buf.length)
@@ -1064,6 +1065,7 @@ export async function createWorld(canvas, onProgress) {
           dynPush(c.cargo[i], c.x + lx * cs + lz * sn, (S.fly ? v.y + 0.25 + Math.floor(i / 2) * 0.2 : 0.95 * k + Math.floor(i / 6) * 0.3) + bob, c.z - lx * sn + lz * cs, 0, i * 2.1 + c.dir, 0, S.fly ? 0.5 : 0.66)
         }
         if (showLink && d.to > 0) { const T = sim.byId.get(d.to); if (T) link(d.x, d.z, T.ix, T.iz, matColor(d)) }
+        if (S.fly && c.job && (showLink || opts.links === 'all')) { const A = sim.byId.get(c.job.src); const T = sim.byId.get(c.job.dst); if (c.state === 'toSrc' && A) link(c.x, c.z, A.x, A.z, '#7ddc8a', 0.4); if (T && c.state !== 'idle') link(c.state === 'toSrc' && A ? A.x : c.x, c.state === 'toSrc' && A ? A.z : c.z, T.ix, T.iz, '#7ddc8a', 0.4) }
       } else if (d.kind === 'belt') {
         v.body.scale.set(1, pop, 1)
         if (d.moving) v.tex.offset.x -= dt * SPEC.belt.speed * sim.boost / 1.1

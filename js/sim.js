@@ -41,7 +41,7 @@ function makeMountain(def, i) {
     if (rnd() < 0.07) u = 1 + rnd() * 0.09   // scree around the foot
     const a = rnd() * Math.PI * 2 - Math.PI
     const w = wobble(a, p1, p2)
-    types[j] = Math.floor(rnd() * (def.grp === 2 && i >= 4 ? JUNK_TYPES : 6))   // liquid junk only in the late mountains
+    types[j] = Math.floor(rnd() * (def.grp === 2 && i >= 4 ? JUNK_TYPES : 6))   // oil junk only in the late mountains
     upos[j * 3] = Math.cos(a) * u * w; upos[j * 3 + 1] = profile(u); upos[j * 3 + 2] = Math.sin(a) * u * w
     lift[j] = 0.1 + rnd() * 0.36
     rot[j * 3] = rnd() * 6.28; rot[j * 3 + 1] = rnd() * 6.28; rot[j * 3 + 2] = rnd() * 6.28
@@ -156,7 +156,8 @@ function addDev(sim, kind, x, z, o = {}) {
   if (S.mover) {
     const h = homeOf(d)
     d.v = { x: h.x, z: h.z, dir: Math.PI, cargo: [], state: 'idle', idleT: 0, actT: 0, stops: [], stopIdx: 0 }
-    if (kind === 'autoCarrier') d.to = AUTO
+    if (kind === 'autoCarrier' || kind === 'drone') d.to = AUTO
+    if (kind === 'drone') { d.v.job = null; d.v.scanT = 0 }
   }
   if (kind === 'belt') { d.x2 = o.x2; d.z2 = o.z2; d.len = hyp(o.x2 - x, o.z2 - z); d.items = []; d.from = 0 }
   if (kind === 'cannon') { d.shots = []; d.cool = 0 }
@@ -402,7 +403,7 @@ export function removeDev(sim, d) {
 
 /** Moves a device (free, except that a belt pays or gets back the difference in length). */
 export function moveDev(sim, d, o) {
-  if (!d || d.fixed || d.mobile || canPlace(sim, d.kind, o, d)) return false
+  if (!d || d.fixed || d.mobile || SPEC[d.kind].anchored || canPlace(sim, d.kind, o, d)) return false
   if (d.kind === 'belt') {
     const cost = beltCost(hyp(o.x2 - o.x, o.z2 - o.z))
     const diff = cost.map((c, m) => c - d.paid[m])
@@ -429,6 +430,7 @@ export function moveDev(sim, d, o) {
 }
 
 export function setTo(sim, d, id) {
+  if (d.kind === 'drone') return false   // drones choose by themselves
   if (id === AUTO) { if (d.kind !== 'autoCarrier') return false; d.to = AUTO; sim.dirty = true; return true }
   const T = sim.byId.get(id)
   if (canTarget(sim, d, T)) return false
@@ -539,7 +541,7 @@ function stepMach(sim, d, dt) {
   }
   const busy = d.crafting
   d.util += ((busy ? 1 : 0) - d.util) * Math.min(1, dt / 12)
-  d.reason = d.obuf.length >= 8 ? 'queueFull' : !T ? 'noTarget' : !T.acc[outCat] ? 'noAccept' : busy ? 'working' : d.buf.length ? 'waitInput' : 'idle'
+  d.reason = d.obuf.length >= 8 ? 'queueFull' : !T ? (sim.devs.some((e) => e.kind === 'drone') ? (d.obuf.length ? 'waitPickup' : busy ? 'working' : d.buf.length ? 'waitInput' : 'idle') : 'noTarget') : !T.acc[outCat] ? 'noAccept' : busy ? 'working' : d.buf.length ? 'waitInput' : 'idle'
   if (T && d.obuf.length && !takes(T, d.obuf[0])) d.reason = 'noAccept'
 }
 
@@ -688,6 +690,146 @@ function stepCarrier(sim, d, dt) {
 function nextStop(v) {
   v.stopIdx++
   if (v.stopIdx >= v.stops.length) { v.state = 'back'; v.stops = []; v.stopIdx = 0 } else v.state = 'go'
+}
+
+
+// ---------------------------------------------------------------- drones: find waiting junk and free room by themselves
+
+/** Places a drone may take items from: drone pads, hoppers, and the finished output of machines. */
+function pickups(sim) {
+  const out = []
+  for (const d of sim.devs) {
+    if (d.kind === 'drone' || d.kind === 'hopper') { if (d.buf.length) out.push({ d, list: d.buf, obuf: false }) } else if (d.mach && d.obuf.length) out.push({ d, list: d.obuf, obuf: true })
+  }
+  return out
+}
+/** Places a drone may deliver to: everything that turns items into something (dealers, decomposers, machines, depots). */
+const isConsumer = (d) => d.proc || d.mach
+function tierOf(T) { return T.mach ? 0 : T.kind === 'furnace' || T.kind === 'depot' ? 1 : T.kind === 'dealer' ? 3 : 1 }
+const droneTakes = (d, t) => t !== TREASURE && (MAT[t] >= NM || d.filter[MAT[t]])
+
+/** The best job for a drone at (x, z): which item to fetch where and bring where. */
+function findJob(sim, d, x, z) {
+  let best = null; let bs = 1e9
+  const dests = sim.devs.filter(isConsumer)
+  for (const src of pickups(sim)) {
+    const seen = new Set()
+    for (const t of src.list) {
+      if (seen.has(t) || !droneTakes(d, t)) continue
+      seen.add(t)
+      for (const T of dests) {
+        if (T === src.d || !takes(T, t) || !room(T, t)) continue
+        const sc = hyp(src.d.x - x, src.d.z - z) + hyp(T.ix - src.d.x, T.iz - src.d.z) + tierOf(T) * 18 + (src.d === d ? -6 : 0)
+        if (sc < bs) { bs = sc; best = { src: src.d.id, obuf: src.obuf, type: t, dst: T.id } }
+      }
+    }
+  }
+  return best
+}
+/** Free room for one more item in a destination, counting what is already on its way. */
+function freeFor(T, t) {
+  if (!takes(T, t)) return 0
+  if (T.mach) return Math.max(0, machLimit(T, MAT[t]) - T.cnt[MAT[t]] - T.inc)
+  return Math.max(0, T.cap - T.buf.length - T.inc)
+}
+
+function stepDrone(sim, d, dt) {
+  const v = d.v; const S = SPEC.drone
+  const speed = S.speed * sim.boost
+  const busy = v.state !== 'idle'
+  d.util += ((busy ? 1 : 0) - d.util) * Math.min(1, dt / 12)
+  v.actT -= dt
+  const release = () => { const T = v.job && sim.byId.get(v.job.dst); if (T) T.inc = Math.max(0, T.inc - (v.job.res || 0)); if (v.job) v.job.res = 0 }
+  const plan = () => {
+    // first deliver what is still on board, then look for new work
+    if (v.cargo.length) {
+      const t = v.cargo[0]
+      let T = null; let bs = 1e9
+      for (const e of sim.devs) if (isConsumer(e) && takes(e, t) && room(e, t)) { const sc = hyp(e.ix - v.x, e.iz - v.z) + tierOf(e) * 18; if (sc < bs) { bs = sc; T = e } }
+      if (T) { v.job = { dst: T.id, type: t, res: 0 }; v.state = 'toDst'; return true }
+      return false
+    }
+    const job = findJob(sim, d, v.x, v.z)
+    if (!job) return false
+    const T = sim.byId.get(job.dst)
+    job.res = Math.min(S.vcap, freeFor(T, job.type) || 1)
+    T.inc += job.res
+    v.job = job; v.state = 'toSrc'
+    emit(sim, { type: 'depart', carrier: d })
+    return true
+  }
+  switch (v.state) {
+    case 'idle': {
+      d.reason = 'idle'
+      v.scanT -= dt
+      if (v.scanT <= 0) { v.scanT = 0.5; if (!plan()) d.reason = v.cargo.length ? 'noAccept' : 'idle' }
+      break
+    }
+    case 'toSrc': {
+      d.reason = 'moving'
+      const src = sim.byId.get(v.job.src)
+      if (!src) { release(); v.job = null; v.state = 'back'; break }
+      if (moveTo(v, src.x + 0.4, src.z - 0.4, speed, dt)) { v.state = 'load'; v.actT = 0.15 }
+      break
+    }
+    case 'load': {
+      d.reason = 'loading'
+      if (v.actT > 0) break
+      const src = sim.byId.get(v.job.src); const T = sim.byId.get(v.job.dst)
+      const list = src ? (v.job.obuf ? src.obuf : src.buf) : []
+      const k = list.indexOf(v.job.type)
+      if (src && T && k >= 0 && v.cargo.length < v.job.res) {
+        const t = v.job.obuf ? list.splice(k, 1)[0] : takeAt(src, k)
+        v.cargo.push(t); v.actT = 0.08 / sim.boost
+        emit(sim, { type: 'droneLoad', drone: d, node: src, item: t })
+        break
+      }
+      // loaded what there was: give back the room that was kept but not used
+      if (T) T.inc = Math.max(0, T.inc - (v.job.res - v.cargo.length))
+      v.job.res = v.cargo.length
+      if (!v.cargo.length) { v.job = null; v.state = 'idle'; v.scanT = 0.2; break }
+      v.state = 'toDst'
+      break
+    }
+    case 'toDst': {
+      d.reason = 'moving'
+      const T = sim.byId.get(v.job.dst)
+      if (!T) { v.job = null; if (!plan()) v.state = 'back'; break }
+      const a = d.id * 2.4
+      if (moveTo(v, T.ix + Math.cos(a) * 1.1, T.iz + Math.sin(a) * 1.1 + 0.4, speed, dt)) { v.state = 'unload'; v.actT = 0.15 }
+      break
+    }
+    case 'unload': {
+      d.reason = 'unloading'
+      const T = sim.byId.get(v.job.dst)
+      if (v.actT > 0) break
+      const t = v.cargo[0]
+      if (T && t != null && takes(T, t) && (v.job.res > 0 || room(T, t))) {
+        if (v.job.res > 0) { T.inc = Math.max(0, T.inc - 1); v.job.res-- }
+        if (room(T, t)) {
+          v.cargo.shift(); push(T, t); v.actT = 0.05 / sim.boost
+          emit(sim, { type: 'give', fx: v.x, fz: v.z, fy: 2.2, node: T, item: t })
+          break
+        }
+      }
+      release()
+      v.job = null
+      if (!plan()) { v.state = v.cargo.length ? 'back' : 'idle'; v.scanT = 0.3; if (!v.cargo.length) v.state = 'back' }
+      break
+    }
+    case 'back': {
+      d.reason = 'moving'
+      v.scanT -= dt
+      if (v.scanT <= 0) { v.scanT = 0.5; if (plan()) break }
+      const h = homeOf(d)
+      if (moveTo(v, h.x, h.z, speed, dt)) {
+        v.state = 'idle'; v.dir = Math.PI; v.scanT = 0.5
+        for (const t of v.cargo) push(d, t)
+        v.cargo = []
+      }
+      break
+    }
+  }
 }
 
 // ---------------------------------------------------------------- belts
@@ -839,6 +981,17 @@ function nearestMountainWith(sim, v, mask) {
   return best
 }
 
+/** Keeps a vacuum on a mountain that still has what it collects; otherwise picks the nearest open one. */
+function retarget(sim, v, mask) {
+  const M = sim.mountains[v.m]
+  if (M && M.unlocked && mountainHas(M, mask)) return true
+  const m = nearestMountainWith(sim, v, mask)
+  if (m < 0) return false
+  if (M && m !== v.m) emit(sim, { type: 'vacMove', vac: v, from: v.m, to: m })
+  v.m = m
+  return true
+}
+
 function stepVac(sim, v, dt) {
   const S = SPEC[v.kind]
   const T = sim.byId.get(v.to)
@@ -855,15 +1008,13 @@ function stepVac(sim, v, dt) {
         v.idleT = 0
         if (v.cargo.length) { v.st = 'toT'; break }
         if (!mask) { v.reason = 'noAccept'; break }
-        if (v.kind === 'omniVac' || !M) {
-          const m = nearestMountainWith(sim, v, mask)
-          if (m >= 0) { v.m = m; v.st = 'toM'; v.reason = 'moving' } else v.reason = 'noItems'
-        } else if (M.unlocked && mountainHas(M, mask)) { v.st = 'toM'; v.reason = 'moving' } else v.reason = 'noItems'
+        if (retarget(sim, v, mask)) { v.st = 'toM'; v.reason = 'moving' } else v.reason = 'noItems'
       }
       break
     }
     case 'toM': {
       v.reason = 'moving'
+      if (mask && !(M && M.unlocked && mountainHas(M, mask)) && retarget(sim, v, mask)) break   // this pile is used up: on to the next one
       if (!mask || !M || !M.unlocked || !mountainHas(M, mask)) { v.st = v.cargo.length ? 'toT' : 'idle'; v.reason = mask ? 'noItems' : 'noAccept'; v.idleT = 0.6; if (!v.cargo.length && mask) emit(sim, { type: 'vacIdle', vac: v }); break }
       const dx = v.x - M.x; const dz = v.z - M.z
       const d = hyp(dx, dz) || 1
@@ -898,7 +1049,7 @@ function stepVac(sim, v, dt) {
     }
     case 'drop': {
       v.reason = 'dropping'
-      if (!v.cargo.length) { v.st = 'toM'; if (v.kind === 'omniVac' && mask && (!M || !mountainHas(M, mask))) { v.st = 'idle'; v.idleT = 1 } break }
+      if (!v.cargo.length) { v.st = 'toM'; if (mask && (!M || !mountainHas(M, mask)) && !retarget(sim, v, mask)) { v.st = 'idle'; v.idleT = 1 } break }
       if (hyp(T.ix - v.x, T.iz - v.z) > 3.2) { v.st = 'toT'; break }
       if (v.actT > 0) break
       const t = v.cargo[0]
@@ -1010,7 +1161,7 @@ function stepPlayer(sim, input, dt) {
   P.pickT -= dt
   P.sucking = false
   const cap = bagCap(sim)
-  const pmask = [1, 1, 1, sim.devs.some((d) => isInlet(d) && d.acc[3]) ? 1 : 0]   // liquid junk is only picked once something takes it
+  const pmask = [1, 1, 1, sim.devs.some((d) => isInlet(d) && d.acc[3]) ? 1 : 0]   // oil junk is only picked once something takes it
   if (P.near >= 0 && (input.action || input.actionPressed)) {
     const M = sim.mountains[P.near]
     if (sim.vacuum) P.sucking = true
@@ -1109,6 +1260,7 @@ export function step(sim, input, dt) {
   for (const d of sim.devs) {
     if (d.proc) stepProc(sim, d, dt)
     else if (d.mach) stepMach(sim, d, dt)
+    else if (d.kind === 'drone') stepDrone(sim, d, dt)
     else if (d.v) stepCarrier(sim, d, dt)
     else if (d.kind === 'belt') stepBelt(sim, d, dt)
     else if (d.kind === 'cannon') stepCannon(sim, d, dt)
@@ -1193,7 +1345,8 @@ function applySave(sim, s) {
   ;(s.devs || []).forEach((o, i) => {
     const d = made[i]
     if (!o || !d) return
-    if (o.to === -1 && d.kind === 'autoCarrier') d.to = AUTO
+    if (d.kind === 'drone') d.to = AUTO
+    else if (o.to === -1 && d.kind === 'autoCarrier') d.to = AUTO
     else if (o.to > 0 && made[o.to - 1] && d.kind !== 'belt') d.to = made[o.to - 1].id
   })
   s.ms.forEach((ms, i) => {

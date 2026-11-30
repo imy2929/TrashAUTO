@@ -9,8 +9,11 @@
 - Mountains must look huge next to the player; the mega mountain is the landmark on the horizon.
 - A new game opens with the story (five pictures: the sister's ring ends up in a garbage truck) and a fly-over. Keep both skippable.
 - Mountains open in three steps and closed ones are not shown at all: 1 mountain at the start; clearing it (<= 5% left) shows 3 more;
-  clearing those shows the rest (stage 3), which also brings liquid junk, the refinery and the production line.
+  clearing those shows the rest (stage 3), which also brings oil junk, the refinery and the production line.
 - The conveyor belt is offered only after the first robo vac. Late game should grow in line complexity (Factorio-like), not just in numbers.
+- Drones are autonomous (owner, 2026-11-30): never give them a destination; they find waiting items and machines with room by themselves.
+- Junk launchers and sorting hoppers cannot be moved once placed (SPEC `anchored`); they can still be removed.
+- Robo vacs move on to the nearest open mountain by themselves when theirs runs out of what they collect.
 - Prefer more kinds of devices and visible spectacle (belts, cranes, flying junk, blasts) over menus and numbers.
 
 ## Art direction
@@ -43,30 +46,33 @@
 ## Rules of the game (keep in sync with js/data.js and js/sim.js)
 - Items contain 銀/銅/プラ in different amounts. A dealer extracts only their own material at 50%; processed materials go straight to stock.
   Decomposers (per material) extract their material at 100%. The omni furnace extracts everything.
-- Devices are placed freely (build menu -> click the ground), can be moved for free and removed for a full refund.
+- Devices are placed freely (build menu -> click the ground), can be moved for free (except anchored launchers and hoppers) and removed for a full refund.
 - "Inlets" take junk in: dealers, decomposers, furnaces, carrier / drone pads, belt starts, hoppers, launchers. The player hands junk
   over by standing in an inlet's zone.
 - Every mover has a destination (`to`) and a material filter chosen by the player. What an inlet accepts (`acc`) follows from the chain
   behind it (`refreshAccepts`), so junk never enters a route that cannot process it; junk left without a route is sold at dealer rate.
-  - Carrier / auto carrier / drone: pad -> destination. The auto carrier may also be set to sort every item by itself.
+  - Carrier / auto carrier: pad -> destination. The auto carrier may also be set to sort every item by itself.
+  - Drone (`stepDrone`, `to` is always AUTO): picks up from drone pads, hoppers and machine outputs (`obuf`) and delivers to consumers
+    (dealers, decomposers, refinery, furnace, machines, depots) that take the item and have room, reserving room with `inc`. Machines without a
+    destination keep their output for drones (`waitPickup`). Its filter only limits junk materials.
   - Belt: start -> end, wired by position (start on a hopper pulls from it; end on an inlet delivers to it). Priced by length.
   - Sorting hopper: takes anything; belts that start on it pull out the materials of their filter.
   - Crane: stands within reach (11 m) of a mountain and of its destination. Junk launcher: shoots to a destination 8-110 m away.
-  - Robo vac: one mountain, filter, destination. Omni vac: bigger and moves on to the next mountain by itself.
+  - Robo vac: one mountain, filter, destination; moves on by itself when the mountain runs out (`retarget`). Omni vac: bigger, same behaviour.
   - Blasting drum: removes 160 items of a mountain without giving materials. Jet boots, vacuum and turbo are upgrades.
 - Stages (`sim.stage`): 1 = mountain 1 only; 2 = mountains 2-4 (grp 1); 3 = mountains 5-10 (grp 2). Locked mountains are invisible, have no
   collision and block building on their footprint (`why_locked`). Clearing a mountain pays a bonus.
-- Stock `sim.mats` has 8 slots: silver, copper, plastic, liquid, then goods (gear, circuit, battery, core). Item categories (`NC`=12): 0-3 junk by main
-  material, 4-7 goods, 8-11 blocks. `acc` of every inlet is per category; the player and collectors only pick liquid junk once something accepts it.
+- Stock `sim.mats` has 8 slots: silver, copper, plastic, oil (#c9a227 amber; drums are black with amber bands), then goods (gear, circuit, battery, core). Item categories (`NC`=12): 0-3 junk by main
+  material, 4-7 goods, 8-11 blocks. `acc` of every inlet is per category; the player and collectors only pick oil junk once something accepts it.
 - Production line (stage 3, floor only): Press (4 junk of one material -> block, recipe chosen in its card), Assembler (blocks -> gear / circuit /
-  battery; core needs gear + circuit + battery), Depot (goods -> stock), Refinery (liquid). Presses and assemblers hand results to their destination
+  battery; core needs gear + circuit + battery), Depot (goods -> stock), Refinery (oil; its model was recoloured from violet to amber). Presses and assemblers hand results to their destination
   (`to`) within 18 m. Goods pay for omni vac, furnace and turbo (`BUILDS` costs 4-7). A belt that mixes items can deadlock a machine: that is intended.
 - The treasure is deep in mountain 10. Picked by hand / vacuum: found at once. Picked by a machine: a dealer notices and brings it
   (also after 30 s in transit, so it cannot get lost).
 
 ## Notes for later work
-- `node tools/simtest.mjs --units` checks belts, hoppers, launchers, drones, blasting, save / load, the unlock stages, liquid and the production line;
-  without flags a bot plays the whole game without the production line (about 27 min; `--lazy`, never rearranging, about 36 min). Run both after changing rules or costs.
+- `node tools/simtest.mjs --units` checks belts, hoppers, launchers, drones, blasting, save / load, the unlock stages, oil, drones, anchored devices, robo vac moves and the production line;
+  without flags a bot plays the whole game without the production line (about 31 min; `--lazy`, never rearranging, about 36 min). Run both after changing rules or costs.
 - Models: sources are Palcade assets; finished with `blender -b --python tools/finish_glb.py -- in.glb out.glb` (AO + convex edge bake into base colour,
   1K JPEG textures, double sided; `--rigged` keeps skeleton and clips and only resizes textures). `MODELS` in js/world.js turns each
   model with `yaw` so its front faces +Z (crane 0, launcher PI, most Tripo props -PI/2, carrier PI/2).

@@ -14,7 +14,7 @@ const DEC_MAT = { decS: 0, decC: 1, decP: 2, decL: 3 }
 const HINT = { carrier: 'carrier', autoCarrier: 'carrier', drone: 'carrier', belt: 'belt', hopper: 'hopper', crane: 'crane', cannon: 'cannon', robovac: 'vac', omniVac: 'vac', press: 'mach', assembler: 'mach' }
 const WARN = new Set(['noTarget', 'noAccept', 'noReach', 'noItems', 'queueFull'])
 const HAS_FILTER = new Set(['carrier', 'autoCarrier', 'drone', 'belt', 'cannon', 'crane', 'robovac', 'omniVac'])
-const HAS_TO = new Set(['carrier', 'autoCarrier', 'drone', 'cannon', 'crane', 'robovac', 'omniVac', 'press', 'assembler'])
+const HAS_TO = new Set(['carrier', 'autoCarrier', 'cannon', 'crane', 'robovac', 'omniVac', 'press', 'assembler'])
 
 export function createUI(text, actions) {
   const t = (k, v) => text.t(k, v)
@@ -22,7 +22,7 @@ export function createUI(text, actions) {
   const labels = new Map()
   const labelsRoot = $('#labels'); const gainsRoot = $('#gains')
   const matEls = [...document.querySelectorAll('#mats .mat')]
-  // liquid and the four goods get their chips here: they only show once the last mountains are open
+  // oil and the four goods get their chips here: they only show once the last mountains are open
   for (let m = 3; m < NS; m++) {
     const chip = el('div', 'mat extra hidden'); chip.dataset.m = m
     const icon = m === 3 ? el('i', 'ingot') : el('i', 'gicon', GOOD_ICONS[m - 4])
@@ -39,6 +39,7 @@ export function createUI(text, actions) {
   const recipeLabel = (d) => { const R = recipesOf(d.kind)[d.recipe]; return catName(ITEM_TYPES[R.out].mat) }
   const needsText = (R) => R.in.map(([c, n]) => `${catName(c)}×${n}`).join(' + ')
   function routeText(sim, d) {
+    if (d.kind === 'drone') return '→ ' + t('dev_droneAuto')
     if (d.proc || d.kind === 'hopper') return ''
     if (d.mach) return `${recipeLabel(d)} → ${toName(sim, d)}`
     if (d.kind === 'belt') { const F = sim.byId.get(d.from); return `${F ? devName(F) : t('name_intake')} → ${toName(sim, d)}` }
@@ -61,7 +62,7 @@ export function createUI(text, actions) {
     $('#btn-continue').textContent = t('continue')
     state.sig = ''; state.bsig = ''; state.dsig = ''; state.goal = ''; state.prompt = '\u0000'; state.tool = '\u0000'; state.bagKey = ''
     for (const l of labels.values()) l.key = ''
-    matEls.forEach((c, m) => { c.title = m < 3 ? t('mat_' + MAT_IDS[m]) : m === 3 ? t('mat_liquid') : catName(m) })
+    matEls.forEach((c, m) => { c.title = m < 3 ? t('mat_' + MAT_IDS[m]) : m === 3 ? t('mat_oil') : catName(m) })
     if (state.intro) showIntro(state.intro.i, state.intro.n)
     if (state.caption) caption(state.caption)
   }
@@ -89,7 +90,7 @@ export function createUI(text, actions) {
   function costChips(cost, sim) {
     const costs = el('div', 'costs')
     cost.forEach((c, m) => {
-      if (m >= 3 && !c) return   // liquid and goods only show where they are needed
+      if (m >= 3 && !c) return   // oil and goods only show where they are needed
       const chip = el('span', 'cost'); chip.dataset.m = m; chip.dataset.c = c
       chip.append(m < 4 ? el('i', 'ingot') : el('i', 'gicon', GOOD_ICONS[m - 4]), document.createTextNode(String(c)))
       if (m >= 4) chip.style.setProperty('--c', CAT_COLORS[m])
@@ -114,7 +115,7 @@ export function createUI(text, actions) {
     if (buildCount(sim, 'robovac') === 0) return 'goal_robovac'
     if (!s.manage) return 'goal_manage'
     if (sim.stage < 3) return buildCount(sim, 'crane') === 0 || buildCount(sim, 'cannon') === 0 ? 'goal_free' : 'goal_clear'
-    if (buildCount(sim, 'decL') === 0) return 'goal_liquid'
+    if (buildCount(sim, 'decL') === 0) return 'goal_oil'
     if (buildCount(sim, 'press') === 0 || sim.stats.made === 0) return 'goal_factory'
     return 'goal_treasure'
   }
@@ -300,7 +301,7 @@ export function createUI(text, actions) {
       body.textContent = ''; ddyn.length = 0
       $('#dev-name').textContent = devName(d)
       $('#panel-dev').style.setProperty('--c', colorOf(d))
-      const s = el('span', 'st'); const head = el('div', 'devhead'); head.append(s, el('span', 'hintline', t(d.kind === 'dealer' ? 'dev_dealer' : d.kind === 'depot' ? 'dev_hint_depot' : d.proc || (isInlet(d) && !HINT[d.kind]) ? 'dev_hint_proc' : 'dev_hint_' + HINT[d.kind])))
+      const s = el('span', 'st'); const head = el('div', 'devhead'); head.append(s, el('span', 'hintline', t(d.kind === 'dealer' ? 'dev_dealer' : d.kind === 'depot' ? 'dev_hint_depot' : d.kind === 'drone' ? 'dev_hint_drone' : d.proc || (isInlet(d) && !HINT[d.kind]) ? 'dev_hint_proc' : 'dev_hint_' + HINT[d.kind])))
       body.append(head)
       ddyn.push(() => setSt(s, d))
       const field = (name, ...nodes) => { const f = el('div', 'field'); f.append(el('span', 'fname', name)); const box = el('div', 'fbox'); box.append(...nodes); f.append(box); body.append(f); return f }
@@ -344,7 +345,8 @@ export function createUI(text, actions) {
       const u = meter(t('manage_util')); body.append(u.m); ddyn.push(() => setBar(u, d.util))
       if (!d.fixed) {
         const rowB = el('div', 'devbtns')
-        if (!d.mobile) { const mv = el('button', 'mid', t('dev_move')); mv.onclick = () => actions.move(d); rowB.append(mv) }
+        if (!d.mobile && !SPEC[d.kind].anchored) { const mv = el('button', 'mid', t('dev_move')); mv.onclick = () => actions.move(d); rowB.append(mv) }
+        if (SPEC[d.kind].anchored) body.append(el('div', 'anchored', t('dev_anchored')))
         const rm = el('button', 'mid danger', t('dev_remove')); rm.onclick = () => actions.remove(d)
         rowB.append(rm)
         body.append(rowB)

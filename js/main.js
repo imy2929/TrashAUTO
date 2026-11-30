@@ -31,7 +31,7 @@ let story = null
 let fly = null
 const ptr = { cx: 0, cy: 0, live: false, t: 0 }
 let marks = null   // glowing spots: valid destinations while wiring
-const NEEDS_TO = new Set(['carrier', 'drone', 'cannon', 'crane', 'robovac', 'omniVac', 'press', 'assembler'])
+const NEEDS_TO = new Set(['carrier', 'cannon', 'crane', 'robovac', 'omniVac', 'press', 'assembler'])
 let focusT = 0   // seconds the camera keeps looking at newly opened mountains
 const funnelDone = new Set()
 const funnel = (n, name) => { if (!funnelDone.has(n)) { funnelDone.add(n); palcade.world.analytics.logOnboardingFunnelStep(n, name) } }
@@ -128,7 +128,7 @@ function updateTool() {
     const { o, why, cost, len } = evalPlace()
     world.setGhost({ id: tool.id, x: o.x, z: o.z, x2: o.x2, z2: o.z2, ok: !why, reach: tool.id === 'crane' ? SPEC.crane.reach : SPEC[tool.id] && SPEC[tool.id].mach ? SPEC[tool.id].reach : 0 })
     const line = tool.def.place === 'line'
-    const key = line ? (tool.step ? 'tool_line1' : 'tool_line0') : tool.move ? 'tool_move' : tool.def.place === 'mount' ? 'tool_mount' : isTouch() ? 'tool_spotTouch' : 'tool_spot'
+    const key = line ? (tool.step ? 'tool_line1' : 'tool_line0') : tool.move ? 'tool_move' : tool.def.place === 'mount' ? 'tool_mount' : SPEC[tool.id] && SPEC[tool.id].anchored ? 'tool_spotFixed' : isTouch() ? 'tool_spotTouch' : 'tool_spot'
     ui.setTool({ key, values: key === 'tool_line1' ? { len: Math.round(len) } : key === 'tool_move' ? { name: ui.devName(tool.move) } : undefined, why: why && !(line && tool.step === 1 && why === 'short' && len < 1) ? why : '', cost }, sim)
     return null
   }
@@ -445,6 +445,7 @@ function handleEvents() {
       }
       case 'cleared': ui.toast('toast_cleared', { n: e.m + 1, bonus: e.bonus }, 'big'); break
       case 'blast': flash(0.45); if (e.idxs.length) ui.toast('toast_blast', { n: e.idxs.length }, 'good'); break
+      case 'vacMove': if (vacToastT <= 0) { vacToastT = 6; ui.toast('toast_vacMove', { name: ui.devName(e.vac) }) } break
       case 'vacIdle': if (vacToastT <= 0) { vacToastT = 8; ui.toast('toast_vacIdle', { name: ui.devName(e.vac) }, 'bad') } break
       case 'jam': ui.toast('toast_jam', undefined, 'big'); break
       case 'courier': ui.toast('toast_courier', { name: text.t('name_dealer' + e.dealer) }, 'big'); break
