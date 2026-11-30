@@ -451,6 +451,7 @@ function handleEvents() {
       }
       case 'cleared': ui.toast('toast_cleared', { n: e.m + 1, bonus: e.bonus }, 'big'); break
       case 'blast': flash(0.45); if (e.idxs.length) ui.toast('toast_blast', { n: e.idxs.length }, 'good'); break
+      case 'clogged': ui.toast('st_clogged', undefined, 'big'); audio.sfx('error', 1); break
       case 'vacMove': if (vacToastT <= 0) { vacToastT = 6; ui.toast('toast_vacMove', { name: ui.devName(e.vac) }) } break
       case 'vacIdle': if (vacToastT <= 0) { vacToastT = 8; ui.toast('toast_vacIdle', { name: ui.devName(e.vac) }, 'bad') } break
       case 'jam': ui.toast('toast_jam', undefined, 'big'); break

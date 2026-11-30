@@ -293,3 +293,11 @@ body.tooling canvas#game { cursor: crosshair; }
 #btn-fire:active { transform: translateY(4px); box-shadow: 0 1px 0 var(--ink); }
 .mat .rkey { font: 700 11px var(--body); background: var(--ink); color: var(--cream); border-radius: 5px; padding: 0 5px; margin-left: 2px; }
 body.is-touch .mat .rkey { display: none; }
+
+/* a hopper clogged with oil: a big pulsing red sign that is hard to miss */
+.label.alarm { font: 400 19px var(--title); background: var(--red); color: #fff; border: 3px solid var(--ink); border-bottom: 3px solid var(--ink);
+  border-radius: 12px; padding: 7px 14px 6px; box-shadow: 4px 4px 0 var(--ink), 0 0 0 4px rgba(229, 72, 77, .35); z-index: 3;
+  animation: alarmPulse 0.9s ease-in-out infinite; transform-origin: 50% 100%; }
+.label.alarm small { font: 700 12px var(--body); opacity: .95; margin-top: 2px; }
+@keyframes alarmPulse { 0%, 100% { scale: 1; box-shadow: 4px 4px 0 var(--ink), 0 0 0 4px rgba(229, 72, 77, .35); } 50% { scale: 1.08; box-shadow: 4px 4px 0 var(--ink), 0 0 0 12px rgba(229, 72, 77, .0); } }
+@media (max-width: 760px) { .label.alarm { font-size: 15px; padding: 5px 10px 4px; } }

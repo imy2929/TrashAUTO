@@ -894,10 +894,13 @@ export async function createWorld(canvas, onProgress) {
         const mx = d.x + Math.sin(d.dir) * 1.3; const mz = d.z + Math.cos(d.dir) * 1.3
         from.set(mx, 2.5, mz)
         const dist = Math.hypot(T.ix - d.x, T.iz - d.z)
-        if (flyers.length < 300) flyers.push({ type: e.item, fx: mx, fy: 2.5, fz: mz, target: () => dropPoint(T, tmpP, 0), t: 0, dur: e.dur, h: 5 + dist * 0.22, rot: Math.random() * 6, trail: true })
-        puff(mx, 2.6, mz, '#efe6d2', 5, 1.6); sparkle(mx, 2.6, mz, '#ffd166', 4, 2)
-        if (near(sim, d.x, d.z, 45) || d.kind === 'longCannon') audio.sfx('cannon', near(sim, d.x, d.z, 16) ? 0.75 : 0.3, 0.14)
-        if (near(sim, d.x, d.z, 10)) cam.shake = Math.min(1, cam.shake + 0.12)
+        // the pieces of one volley fan out a little in height so they read as a spray
+        if (flyers.length < 300) flyers.push({ type: e.item, fx: mx, fy: 2.5, fz: mz, target: () => dropPoint(T, tmpP, 0), t: 0, dur: e.dur, h: 5 + dist * 0.22 + (e.n || 0) * 0.7, rot: Math.random() * 6, trail: !e.n })
+        if (!e.n) {
+          puff(mx, 2.6, mz, '#efe6d2', 7, 1.8); sparkle(mx, 2.6, mz, '#ffd166', 6, 2.4)
+          if (near(sim, d.x, d.z, 45) || d.kind === 'longCannon') audio.sfx('cannon', near(sim, d.x, d.z, 16) ? 0.75 : 0.3, 0.14)
+          if (near(sim, d.x, d.z, 10)) cam.shake = Math.min(1, cam.shake + 0.12)
+        }
         break
       }
       case 'land': { const T = e.node; dropPoint(T, from, 0); puff(from.x, from.y, from.z, '#d8cdb8', 3, 1); break }

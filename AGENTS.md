@@ -22,6 +22,11 @@
   Assemblers also make molotovs from 2 oil cans; depots stock them in slot 6; R (or the 🔥 touch button) throws one at the nearest
   open mountain within 14 m and blows 30 items away (`throwMolotov`, a small blast without materials).
 - Robo vacs move on to the nearest open mountain by themselves when theirs runs out of what they collect.
+- Throughput targets (owner, 2026-11-30), measured with one device over about 20 m: crane about 184 items/min; a launcher fed by a
+  crane must keep up (volleys: `batch` 4, long-range 6, every 0.6 s); one drone about twice a crane (vcap 24, speed 20, `load` 0.025 s
+  per item, about 384/min). Belts run at a quarter of the old speed (0.875 m/s, about 1.2 items/s).
+- A clogged hopper shows a big pulsing red sign "油でつまった！油抽出機で吸い出そう！" (`.label.alarm`, kept inside the screen) and
+  a one-time toast when it clogs.
 - Prefer more kinds of devices and visible spectacle (belts, cranes, flying junk, blasts) over menus and numbers.
 
 ## Art direction

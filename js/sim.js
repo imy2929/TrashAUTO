@@ -796,7 +796,7 @@ function stepDrone(sim, d, dt) {
       const k = list.indexOf(v.job.type)
       if (src && T && k >= 0 && v.cargo.length < v.job.res) {
         const t = v.job.obuf ? list.splice(k, 1)[0] : takeAt(src, k)
-        v.cargo.push(t); v.actT = 0.08 / sim.boost
+        v.cargo.push(t); v.actT = S.load / sim.boost
         emit(sim, { type: 'droneLoad', drone: d, node: src, item: t })
         break
       }
@@ -823,7 +823,7 @@ function stepDrone(sim, d, dt) {
       if (T && t != null && takes(T, t) && (v.job.res > 0 || room(T, t))) {
         if (v.job.res > 0) { T.inc = Math.max(0, T.inc - 1); v.job.res-- }
         if (room(T, t)) {
-          v.cargo.shift(); push(T, t); v.actT = 0.05 / sim.boost
+          v.cargo.shift(); push(T, t); v.actT = S.load / sim.boost
           emit(sim, { type: 'give', fx: v.x, fz: v.z, fy: 2.2, node: T, item: t })
           break
         }
@@ -908,6 +908,7 @@ function stepCannon(sim, d, dt) {
     d.shots.splice(i, 1)
     const T = sim.byId.get(s.to)
     if (T) { T.inc = Math.max(0, T.inc - 1); push(T, s.type); emit(sim, { type: 'land', node: T, item: s.type }) } else spill(sim, s.type, d.x, d.z)
+    // (a volley is several shots that leave together)
   }
   const T = sim.byId.get(d.to)
   let fired = false
@@ -916,16 +917,21 @@ function stepCannon(sim, d, dt) {
   else if (d.cool <= 0) {
     const k = d.buf.findIndex((t) => takes(T, t))
     if (k < 0) { spill(sim, takeAt(d, 0), d.x, d.z) } else if (room(T, d.buf[k])) {
-      const t = takeAt(d, k)
+      // a volley: up to `batch` pieces leave together, so a launcher keeps up with a crane
       const dist = hyp(T.ix - d.x, T.iz - d.z)
-      const dur = 0.8 + dist / 45
-      T.inc++
-      d.shots.push({ t: dur, type: t, to: T.id })
-      d.cool = C.rate
       d.dir = Math.atan2(T.ix - d.x, T.iz - d.z)
+      for (let n = 0; n < (C.batch || 1); n++) {
+        const j = d.buf.findIndex((x) => takes(T, x) && room(T, x))
+        if (j < 0) break
+        const t = takeAt(d, j)
+        const dur = 0.8 + dist / 45 + n * 0.06
+        T.inc++
+        d.shots.push({ t: dur, type: t, to: T.id })
+        emit(sim, { type: 'shot', from: d, node: T, item: t, dur, n })
+      }
+      d.cool = C.rate
       fired = true
       d.reason = 'working'
-      emit(sim, { type: 'shot', from: d, node: T, item: t, dur })
     } else d.reason = 'queueFull'
   } else d.reason = 'working'
   d.util += ((fired || (d.buf.length && d.reason === 'working') ? 1 : 0) - d.util) * Math.min(1, dt / 12)
@@ -1319,7 +1325,12 @@ export function step(sim, input, dt) {
     else if (isCrane(d)) stepCrane(sim, d, dt)
     else if (d.mobile) stepVac(sim, d, dt)
     else if (d.kind === 'extractor') stepExtractor(sim, d, dt)
-    else if (isHopper(d)) d.reason = clogged(d) ? 'clogged' : d.buf.length >= d.cap ? 'queueFull' : !d.acc[0] && !d.acc[1] && !d.acc[2] ? 'noTarget' : d.buf.length ? 'working' : 'idle'
+    else if (isHopper(d)) {
+      const c = clogged(d)
+      if (c && !d.wasClogged) emit(sim, { type: 'clogged', node: d })
+      d.wasClogged = c
+      d.reason = c ? 'clogged' : d.buf.length >= d.cap ? 'queueFull' : !d.acc[0] && !d.acc[1] && !d.acc[2] ? 'noTarget' : d.buf.length ? 'working' : 'idle'
+    }
   }
   if (sim.blasts.length) stepBlasts(sim, dt)
   stepCourier(sim, dt)

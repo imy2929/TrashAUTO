@@ -161,11 +161,18 @@ export function createUI(text, actions) {
       const n = d.buf.length + (d.items ? d.items.length : 0)
       const key = `${d.reason}|${n}|${d.to}|${d.m}|${d.filter.join('')}|${text.locale}`
       const h = d.proc || d.mach ? (d.kind === 'dealer' ? 3.9 : d.kind === 'furnace' ? 4.9 : d.kind === 'decL' || d.mach ? 3.9 : 3.1) : d.kind === 'bigCrane' ? 6.4 : d.kind === 'crane' ? 4.6 : d.kind === 'longCannon' || d.kind === 'hopper2' ? 3.8 : isHopper(d) || isCannon(d) || d.kind === 'extractor' ? 3.1 : d.kind === 'belt' ? 1.5 : d.mobile ? 1.5 : 0.1
-      const s = world.toScreen(x, h, S.mover ? z + 2.0 : z)
+      let s = world.toScreen(x, h, S.mover ? z + 2.0 : z)
+      if (s && d.reason === 'clogged') {
+        // keep the clog alarm on screen and below the top bar, even when the hopper is near an edge
+        const W = window.innerWidth; const H = window.innerHeight
+        s = { x: Math.min(W - 190, Math.max(190, s.x)), y: Math.min(H - 120, Math.max(window.innerWidth < 760 ? 230 : 190, s.y)) }
+      }
       place(l, s, key + (d.mach ? `|${d.recipe}|${d.obuf.length}` : ''), (e) => {
         e.style.setProperty('--c', colorOf(d))
         e.classList.toggle('warn', warn || (d.proc && d.buf.length >= d.cap))
-        if (d.proc) setLines(e, devName(d), t('queue', { n: d.buf.length, cap: d.cap }))
+        e.classList.toggle('alarm', d.reason === 'clogged')
+        if (d.reason === 'clogged') setLines(e, t('st_clogged'), devName(d))   // a big red call to action above the hopper
+        else if (d.proc) setLines(e, devName(d), t('queue', { n: d.buf.length, cap: d.cap }))
         else if (d.mach) setLines(e, devName(d), warn ? t('st_' + d.reason) : routeText(sim, d), n ? String(n) : '')
         else setLines(e, devName(d), warn ? t('st_' + d.reason) : routeText(sim, d), n ? String(n) : '')
       })

@@ -105,12 +105,12 @@ export const SPEC = {
   furnace: { proc: 1, mat: -1, rate: 0.08, cap: 120, zone: 2.8, solid: 2.2, r: 2.7, floor: 1, front: 3.6 },
   carrier: { mover: 1, vcap: 8, speed: 5, cap: 30, zone: 1.9, r: 1.9 },
   autoCarrier: { mover: 1, vcap: 30, speed: 8.5, cap: 60, zone: 2.1, r: 2.1 },
-  drone: { mover: 1, fly: 1, vcap: 6, speed: 13, cap: 24, zone: 1.7, r: 1.6 },
-  belt: { speed: 3.5, gap: 0.75, min: 3, max: 45, cap: 4, zone: 1.5, r: 0 },
+  drone: { mover: 1, fly: 1, vcap: 24, speed: 20, load: 0.025, cap: 48, zone: 1.7, r: 1.6 },   // owner: twice a crane (~370 items/min over 20 m)
+  belt: { speed: 0.875, gap: 0.75, min: 3, max: 45, cap: 4, zone: 1.5, r: 0 },
   hopper: { cap: 60, zone: 2.0, r: 1.5, solid: 1.1, anchored: 1, clog: 12 },
   hopper2: { cap: 90, zone: 2.2, r: 1.7, solid: 1.2, anchored: 1 },
-  cannon: { cap: 24, rate: 0.4, min: 8, max: 30, zone: 2.0, r: 1.7, solid: 1.2, anchored: 1 },
-  longCannon: { cap: 40, rate: 0.3, min: 8, max: 1e9, zone: 2.3, r: 2.1, solid: 1.5, anchored: 1 },
+  cannon: { cap: 32, rate: 0.6, batch: 4, min: 8, max: 30, zone: 2.0, r: 1.7, solid: 1.2, anchored: 1 },
+  longCannon: { cap: 48, rate: 0.6, batch: 6, min: 8, max: 1e9, zone: 2.3, r: 2.1, solid: 1.5, anchored: 1 },
   crane: { scoop: 8, reach: 11, r: 1.9, solid: 1.4 },
   bigCrane: { scoop: 20, reach: 22, r: 2.6, solid: 2.0 },
   robovac: { mobile: 1, vcap: 4, speed: 4.2, rate: 2.5, r: 0.8 },     // used robo vac: half of what it used to hold
