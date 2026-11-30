@@ -12,7 +12,11 @@
   clearing those shows the rest (stage 3), which also brings oil junk, the refinery and the production line.
 - The conveyor belt is offered only after the first robo vac. Late game should grow in line complexity (Factorio-like), not just in numbers.
 - Drones are autonomous (owner, 2026-11-30): never give them a destination; they find waiting items and machines with room by themselves.
-- Junk launchers and sorting hoppers cannot be moved once placed (SPEC `anchored`); they can still be removed.
+- Junk launchers and sorting hoppers (plain and advanced, plain and long-range) cannot be moved once placed (SPEC `anchored`); they can still be removed.
+- Owner's balance (2026-11-30): plain launcher reaches 30 m (about one mountain), the long-range one anything. Used robo vac holds 4,
+  super robo vac 48 at twice the speed. No battery. Oil cannot be held by hand; only the refinery makes oil cans; gear = silver block +
+  oil can, circuit = silver block + plastic block + oil can, core = gear + circuit. Gears / circuits pay for super jet boots, the big
+  vacuum pack, the advanced hopper, the big crane and the long-range launcher.
 - Robo vacs move on to the nearest open mountain by themselves when theirs runs out of what they collect.
 - Prefer more kinds of devices and visible spectacle (belts, cranes, flying junk, blasts) over menus and numbers.
 
@@ -56,29 +60,35 @@
     (dealers, decomposers, refinery, furnace, machines, depots) that take the item and have room, reserving room with `inc`. Machines without a
     destination keep their output for drones (`waitPickup`). Its filter only limits junk materials.
   - Belt: start -> end, wired by position (start on a hopper pulls from it; end on an inlet delivers to it). Priced by length.
-  - Sorting hopper: takes anything; belts that start on it pull out the materials of their filter.
-  - Crane: stands within reach (11 m) of a mountain and of its destination. Junk launcher: shoots to a destination 8-110 m away.
+  - Sorting hopper: takes anything; belts that start on it pull out the materials of their filter. A plain hopper also swallows oil but
+    belts and drones cannot take oil out of it; 12 oil junk clog it (`clogged`, takes nothing). An oil extractor within 4.5 m (`d.src`)
+    pulls the oil out into its own buffer; belts start on it (or drones pick it up). The advanced hopper (`hopper2`) passes oil on normally.
+  - Crane: stands within reach (11 m; big crane 22 m, 20 per grab) of a mountain and of its destination. Junk launcher: 8-30 m;
+    long-range launcher: unlimited. Use `isCrane` / `isCannon` / `isHopper` from data.js for kind checks.
   - Robo vac: one mountain, filter, destination; moves on by itself when the mountain runs out (`retarget`). Omni vac: bigger, same behaviour.
   - Blasting drum: removes 160 items of a mountain without giving materials. Jet boots, vacuum and turbo are upgrades.
 - Stages (`sim.stage`): 1 = mountain 1 only; 2 = mountains 2-4 (grp 1); 3 = mountains 5-10 (grp 2). Locked mountains are invisible, have no
   collision and block building on their footprint (`why_locked`). Clearing a mountain pays a bonus.
-- Stock `sim.mats` has 8 slots: silver, copper, plastic, oil (#c9a227 amber; drums are black with amber bands), then goods (gear, circuit, battery, core). Item categories (`NC`=12): 0-3 junk by main
+- Stock `sim.mats` has 8 slots: silver, copper, plastic, oil (#c9a227 amber; drums are black with amber bands), then goods (gear, circuit, unused slot 6 = the removed battery, core). Item categories (`NC`=12): 0-3 junk by main
   material, 4-7 goods, 8-11 blocks. `acc` of every inlet is per category; the player and collectors only pick oil junk once something accepts it.
-- Production line (stage 3, floor only): Press (4 junk of one material -> block, recipe chosen in its card), Assembler (blocks -> gear / circuit /
-  battery; core needs gear + circuit + battery), Depot (goods -> stock), Refinery (oil; its model was recoloured from violet to amber). Presses and assemblers hand results to their destination
+- Production line (stage 3, floor only): Press (4 junk -> silver or plastic block), Refinery (`decL`, a machine: oil junk -> oil can; model recoloured
+  amber), Assembler (gear / circuit / core as above), Depot (goods -> stock; oil cans -> 4 oil in stock). Presses and assemblers hand results to their destination
   (`to`) within 18 m. Goods pay for omni vac, furnace and turbo (`BUILDS` costs 4-7). A belt that mixes items can deadlock a machine: that is intended.
 - The treasure is deep in mountain 10. Picked by hand / vacuum: found at once. Picked by a machine: a dealer notices and brings it
   (also after 30 s in transit, so it cannot get lost).
 
 ## Notes for later work
 - `node tools/simtest.mjs --units` checks belts, hoppers, launchers, drones, blasting, save / load, the unlock stages, oil, drones, anchored devices, robo vac moves and the production line;
-  without flags a bot plays the whole game without the production line (about 31 min; `--lazy`, never rearranging, about 36 min). Run both after changing rules or costs.
+  without flags a bot plays the whole game, now with a drone-served line (2 presses, 2 refineries, 2 assemblers, depot) and super robo vacs
+  (about 49 min; `--lazy`, never rearranging, about 56 min). `--late` logs the late-game devices. Run both after changing rules or costs.
 - Models: sources are Palcade assets; finished with `blender -b --python tools/finish_glb.py -- in.glb out.glb` (AO + convex edge bake into base colour,
   1K JPEG textures, double sided; `--rigged` keeps skeleton and clips and only resizes textures). `MODELS` in js/world.js turns each
   model with `yaw` so its front faces +Z (crane 0, launcher PI, most Tripo props -PI/2, carrier PI/2).
 - Piles are one InstancedMesh per mountain and item type (culled per mountain, fewer instances when far); removed items are zero-scaled;
   `layout(M)` lays the remaining ones out again when the pile has shrunk by more than about 1.4%.
-- Save format `v: 3` (8 stock slots, devices with positions, filters, recipes and destinations by index). Older saves are ignored.
+- Save format `v: 4` (8 stock slots, upgrades bt2 / pk2, devices with positions, filters, recipes and destinations by index). Older saves are ignored.
+- The oil extractor has no model of its own (generation credits were 0): it is the press model tinted amber (`VARIANT` in world.js);
+  big crane, long-range launcher and advanced hopper are tinted, scaled copies too.
 - `window.__game` test hooks exist only on 127.0.0.1 / localhost (preview harness). Key presses reach the game only after a real click in its frame.
 - Ending: red button (east of the stalls) -> ten blasts -> walk west along z = 17.2 with credits -> result (scores.submit time, order asc; save removed; gameservice.finish).
 - The ED song (audio/ending.mp3) is an original track; do not replace it with an existing song.

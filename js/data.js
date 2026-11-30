@@ -1,6 +1,6 @@
 // Constants shared by the simulation, the renderer and the UI. No three.js here (also used by node tests).
 
-// Stock slots (sim.mats): 0 silver, 1 copper, 2 plastic, 3 oil (junk materials), 4 gear, 5 circuit, 6 battery, 7 core (goods).
+// Stock slots (sim.mats): 0 silver, 1 copper, 2 plastic, 3 oil (junk materials), 4 gear, 5 circuit, 6 (unused, was battery), 7 core (goods).
 export const NM = 4   // junk materials
 export const NS = 8   // stock slots
 export const NC = 12  // item categories: 0-3 junk by main material, 4-7 goods, 8-11 blocks (8 + material)
@@ -26,25 +26,30 @@ export const ITEM_TYPES = [
   { id: 'oilCell', mat: 11, y: [0, 0, 0, 4] },
   { id: 'gearPart', mat: 4, y: [0, 0, 0, 0] },    // made by assemblers
   { id: 'circuit', mat: 5, y: [0, 0, 0, 0] },
-  { id: 'battery', mat: 6, y: [0, 0, 0, 0] },
+  { id: 'unused', mat: 6, y: [0, 0, 0, 0] },      // the battery was removed (2026-11-30); the slot stays so indices do not move
   { id: 'core', mat: 7, y: [0, 0, 0, 0] },
 ]
 export const TREASURE = 99   // the ring: not an index into ITEM_TYPES
 export const JUNK_TYPES = 8
 
 // Factory recipes. in = [[category, count]], out = item type, time = seconds at normal speed.
-export const PRESS_RECIPES = [0, 1, 2, 3].map((m) => ({ in: [[m, 4]], out: 8 + m, time: 2 }))
+// Presses make silver and plastic blocks; oil cans only come out of the refinery.
+export const PRESS_RECIPES = [0, 2].map((m) => ({ in: [[m, 4]], out: 8 + m, time: 2 }))
+export const REFINERY_RECIPES = [{ in: [[3, 1]], out: 11, time: 0.7 }]
 export const ASM_RECIPES = [
-  { id: 'gear', in: [[8, 2], [9, 1]], out: 12, time: 3 },
-  { id: 'circuit', in: [[9, 2], [10, 1]], out: 13, time: 3.5 },
-  { id: 'battery', in: [[8, 1], [11, 2]], out: 14, time: 4 },
-  { id: 'core', in: [[4, 1], [5, 1], [6, 1]], out: 15, time: 6 },
+  { id: 'gear', in: [[8, 1], [11, 1]], out: 12, time: 3 },              // silver + oil
+  { id: 'circuit', in: [[8, 1], [10, 1], [11, 1]], out: 13, time: 3.5 }, // silver + plastic + oil
+  { id: 'core', in: [[4, 1], [5, 1]], out: 15, time: 5 },               // gear + circuit
 ]
-export const recipesOf = (kind) => (kind === 'press' ? PRESS_RECIPES : ASM_RECIPES)
+export const recipesOf = (kind) => (kind === 'press' ? PRESS_RECIPES : kind === 'decL' ? REFINERY_RECIPES : ASM_RECIPES)
+export const isCrane = (d) => d.kind === 'crane' || d.kind === 'bigCrane'
+export const isCannon = (d) => d.kind === 'cannon' || d.kind === 'longCannon'
+export const isHopper = (d) => d.kind === 'hopper' || d.kind === 'hopper2'
 
 /** The colour that stands for a device (links, rings, labels). */
 export function devColor(d) {
-  if (d.kind === 'press') return MAT_COLORS[d.recipe] || '#ffd166'
+  if (d.kind === 'press') return MAT_COLORS[PRESS_RECIPES[d.recipe].in[0][0]] || '#ffd166'
+  if (d.kind === 'decL' || d.kind === 'extractor') return MAT_COLORS[3]
   if (d.kind === 'assembler') return '#ffd166'
   if (d.kind === 'depot') return '#7ddc8a'
   const a = d.proc ? [0, 1, 2, 3].map((m) => d.mat < 0 || d.mat === m) : d.filter
@@ -82,7 +87,7 @@ export const BUTTON_POS = { x: 19.5, z: -12.5 }
 export const SPAWN = { x: 4.5, z: -19.5 }
 export const BOUNDS = { x0: -62, x1: 62, z0: -146, z1: 20 }
 
-export const PLAYER = { speed: 7.5, boots: 1.45, handCap: 6, vacCap: 24, handInterval: 0.22, handHold: 0.5, vacRate: 7 }
+export const PLAYER = { speed: 7.5, boots: 1.45, boots2: 2.0, handCap: 6, vacCap: 24, packCap: 48, handInterval: 0.22, handHold: 0.5, vacRate: 7 }
 
 // What every kind of device can do. zone = how close things are handed over, r = footprint, solid = the player cannot walk through.
 export const SPEC = {
@@ -90,7 +95,8 @@ export const SPEC = {
   decS: { proc: 1, mat: 0, rate: 0.4, cap: 30, zone: 2.3, solid: 1.4, r: 1.9, floor: 1, front: 2.7 },
   decC: { proc: 1, mat: 1, rate: 0.4, cap: 30, zone: 2.3, solid: 1.4, r: 1.9, floor: 1, front: 2.7 },
   decP: { proc: 1, mat: 2, rate: 0.4, cap: 30, zone: 2.3, solid: 1.4, r: 1.9, floor: 1, front: 2.7 },
-  decL: { proc: 1, mat: 3, rate: 0.5, cap: 30, zone: 2.4, solid: 1.5, r: 2.1, floor: 1, front: 2.9 },
+  decL: { mach: 1, cap: 30, zone: 2.4, solid: 1.5, r: 2.1, floor: 1, front: 2.9, reach: 18 },
+  extractor: { cap: 12, rate: 0.35, near: 4.5, r: 1.5, solid: 1.0 },
   depot: { proc: 1, goods: 1, mat: -2, rate: 0.2, cap: 40, zone: 2.4, solid: 1.5, r: 2.1, floor: 1, front: 2.8 },
   press: { mach: 1, cap: 36, zone: 2.3, solid: 1.5, r: 2.1, floor: 1, front: 2.8, reach: 18 },
   assembler: { mach: 1, cap: 40, zone: 2.4, solid: 1.6, r: 2.3, floor: 1, front: 3.0, reach: 18 },
@@ -99,11 +105,14 @@ export const SPEC = {
   autoCarrier: { mover: 1, vcap: 30, speed: 8.5, cap: 60, zone: 2.1, r: 2.1 },
   drone: { mover: 1, fly: 1, vcap: 6, speed: 13, cap: 24, zone: 1.7, r: 1.6 },
   belt: { speed: 3.5, gap: 0.75, min: 3, max: 45, cap: 4, zone: 1.5, r: 0 },
-  hopper: { cap: 60, zone: 2.0, r: 1.5, solid: 1.1, anchored: 1 },
-  cannon: { cap: 24, rate: 0.4, min: 8, max: 110, zone: 2.0, r: 1.7, solid: 1.2, anchored: 1 },
+  hopper: { cap: 60, zone: 2.0, r: 1.5, solid: 1.1, anchored: 1, clog: 12 },
+  hopper2: { cap: 90, zone: 2.2, r: 1.7, solid: 1.2, anchored: 1 },
+  cannon: { cap: 24, rate: 0.4, min: 8, max: 30, zone: 2.0, r: 1.7, solid: 1.2, anchored: 1 },
+  longCannon: { cap: 40, rate: 0.3, min: 8, max: 1e9, zone: 2.3, r: 2.1, solid: 1.5, anchored: 1 },
   crane: { scoop: 8, reach: 11, r: 1.9, solid: 1.4 },
-  robovac: { mobile: 1, vcap: 8, speed: 4.2, rate: 2.5, r: 0.8 },
-  omniVac: { mobile: 1, vcap: 24, speed: 6.5, rate: 8, r: 1.1 },
+  bigCrane: { scoop: 20, reach: 22, r: 2.6, solid: 2.0 },
+  robovac: { mobile: 1, vcap: 4, speed: 4.2, rate: 2.5, r: 0.8 },     // used robo vac: half of what it used to hold
+  omniVac: { mobile: 1, vcap: 48, speed: 13, rate: 16, r: 1.1 },      // super robo vac: twice the capacity and speed
 }
 export const BLAST = { fuse: 3, n: 160, near: 3.5 }
 export const BELT_COST = { base: 4, perM: 0.8 }
@@ -130,13 +139,20 @@ export const BUILDS = [
   { id: 'autoCarrier', max: 4, cost: C(130, 130, 130), grow: 1.4, place: 'spot', req: ['crane', 1] },
   { id: 'drone', max: 8, cost: C(110, 90, 150), grow: 1.3, place: 'spot', req: ['cannon', 1] },
   // the production line: opens with the last mountains
-  { id: 'decL', max: 3, cost: C(40, 50, 50), grow: 2, place: 'spot', stage: 3 },
+  { id: 'decL', max: 4, cost: C(40, 50, 50), grow: 1.6, place: 'spot', stage: 3 },
+  { id: 'extractor', max: 6, cost: C(40, 40, 30), grow: 1.25, place: 'spot', stage: 3, req: ['hopper', 1] },
   { id: 'press', max: 8, cost: C(50, 60, 50), grow: 1.25, place: 'spot', stage: 3 },
-  { id: 'assembler', max: 8, cost: C(70, 90, 70, 12), grow: 1.3, place: 'spot', stage: 3, req: ['press', 1] },
+  { id: 'assembler', max: 8, cost: C(70, 90, 70), grow: 1.3, place: 'spot', stage: 3, req: ['press', 1] },
   { id: 'depot', max: 3, cost: C(40, 40, 40), grow: 1.6, place: 'spot', stage: 3, req: ['assembler', 1] },
-  { id: 'omniVac', max: 6, cost: C(220, 220, 280, 0, 4, 0, 3, 0), grow: 1.35, place: 'none', req: ['autoCarrier', 1] },
+  // made with gears and circuits
+  { id: 'hopper2', max: 4, cost: C(60, 60, 60, 0, 4, 3), grow: 1.3, place: 'spot', stage: 3, req: ['assembler', 1] },
+  { id: 'bigCrane', max: 6, cost: C(120, 120, 100, 0, 6, 0), grow: 1.3, place: 'spot', stage: 3, req: ['assembler', 1] },
+  { id: 'longCannon', max: 4, cost: C(150, 150, 120, 0, 0, 6), grow: 1.35, place: 'spot', stage: 3, req: ['assembler', 1] },
+  { id: 'boots2', max: 1, cost: C(80, 80, 80, 0, 6, 4), place: 'none', stage: 3, req: ['assembler', 1] },
+  { id: 'pack2', max: 1, cost: C(80, 80, 80, 0, 4, 6), place: 'none', stage: 3, req: ['assembler', 1] },
+  { id: 'omniVac', max: 6, cost: C(220, 220, 280, 0, 4, 2), grow: 1.35, place: 'none', req: ['autoCarrier', 1] },
   { id: 'furnace', max: 2, cost: C(500, 500, 500, 40, 0, 4, 0, 2), grow: 2.5, place: 'spot', req: ['omniVac', 1] },
-  { id: 'turbo', max: 5, cost: C(250, 250, 250, 30, 0, 3, 3, 0), grow: 2, place: 'none', req: ['furnace', 1] },
+  { id: 'turbo', max: 5, cost: C(250, 250, 250, 30, 3, 3, 0, 0), grow: 2, place: 'none', req: ['furnace', 1] },
 ]
 
 export const TURBO_STEP = 0.3   // every turbo level makes robots and machines this much faster

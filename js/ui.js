@@ -1,5 +1,5 @@
 // HUD, build menu, device card, manage panel, world labels and overlays. DOM only; text always comes from the dictionary.
-import { ITEM_TYPES, MAT_IDS, MAT_COLORS, CAT_COLORS, GOOD_ICONS, BUILDS, SPEC, AUTO, NM, NS, devColor, recipesOf } from './data.js'
+import { ITEM_TYPES, MAT_IDS, MAT_COLORS, CAT_COLORS, GOOD_ICONS, BUILDS, SPEC, AUTO, NM, NS, devColor, recipesOf, isCrane, isCannon, isHopper } from './data.js'
 import { bagCap, buildCost, buildCount, buildVisible, canAfford, canTarget, isInlet, mountainEmpty, totalRemaining, beltCost } from './sim.js'
 
 const $ = (s) => document.querySelector(s)
@@ -9,12 +9,13 @@ export function fmtTime(sec) {
   const s = Math.max(0, Math.floor(sec)); const m = Math.floor(s / 60)
   return `${m}:${String(s % 60).padStart(2, '0')}`
 }
-const ICON = { decS: 'decomposer', decC: 'decomposer', decP: 'decomposer', decL: 'refinery', autoCarrier: 'carrier', omniVac: 'robovac' }
+const ICON = { decS: 'decomposer', decC: 'decomposer', decP: 'decomposer', decL: 'refinery', autoCarrier: 'carrier', omniVac: 'robovac', bigCrane: 'crane', longCannon: 'cannon', hopper2: 'hopper', boots2: 'boots', pack2: 'vacuum', extractor: 'extractor' }
+const GOLD = new Set(['autoCarrier', 'omniVac', 'bigCrane', 'longCannon', 'hopper2', 'boots2', 'pack2'])
 const DEC_MAT = { decS: 0, decC: 1, decP: 2, decL: 3 }
-const HINT = { carrier: 'carrier', autoCarrier: 'carrier', drone: 'carrier', belt: 'belt', hopper: 'hopper', crane: 'crane', cannon: 'cannon', robovac: 'vac', omniVac: 'vac', press: 'mach', assembler: 'mach' }
-const WARN = new Set(['noTarget', 'noAccept', 'noReach', 'noItems', 'queueFull'])
-const HAS_FILTER = new Set(['carrier', 'autoCarrier', 'drone', 'belt', 'cannon', 'crane', 'robovac', 'omniVac'])
-const HAS_TO = new Set(['carrier', 'autoCarrier', 'cannon', 'crane', 'robovac', 'omniVac', 'press', 'assembler'])
+const HINT = { carrier: 'carrier', autoCarrier: 'carrier', drone: 'carrier', belt: 'belt', hopper: 'hopper', hopper2: 'hopper2', extractor: 'extractor', crane: 'crane', bigCrane: 'crane', cannon: 'cannon', longCannon: 'cannon', robovac: 'vac', omniVac: 'vac', press: 'mach', assembler: 'mach' }
+const WARN = new Set(['noTarget', 'noAccept', 'noReach', 'noItems', 'queueFull', 'clogged', 'noHopper'])
+const HAS_FILTER = new Set(['carrier', 'autoCarrier', 'drone', 'belt', 'cannon', 'longCannon', 'crane', 'bigCrane', 'robovac', 'omniVac'])
+const HAS_TO = new Set(['carrier', 'autoCarrier', 'cannon', 'longCannon', 'crane', 'bigCrane', 'robovac', 'omniVac', 'press', 'assembler', 'decL'])
 
 export function createUI(text, actions) {
   const t = (k, v) => text.t(k, v)
@@ -40,10 +41,11 @@ export function createUI(text, actions) {
   const needsText = (R) => R.in.map(([c, n]) => `${catName(c)}×${n}`).join(' + ')
   function routeText(sim, d) {
     if (d.kind === 'drone') return '→ ' + t('dev_droneAuto')
-    if (d.proc || d.kind === 'hopper') return ''
+    if (d.proc || isHopper(d)) return ''
+    if (d.kind === 'extractor') { const H = sim.byId.get(d.src); return H ? `${devName(H)} → ${t('cat_3')}` : t('st_noHopper') }
     if (d.mach) return `${recipeLabel(d)} → ${toName(sim, d)}`
     if (d.kind === 'belt') { const F = sim.byId.get(d.from); return `${F ? devName(F) : t('name_intake')} → ${toName(sim, d)}` }
-    if (d.mobile || d.kind === 'crane') { const M = sim.mountains[d.m]; return `${M ? mountainName(M.i) : t('dev_reachNone')} → ${toName(sim, d)}` }
+    if (d.mobile || isCrane(d)) { const M = sim.mountains[d.m]; return `${M ? mountainName(M.i) : t('dev_reachNone')} → ${toName(sim, d)}` }
     return `→ ${toName(sim, d)}`
   }
 
@@ -158,7 +160,7 @@ export function createUI(text, actions) {
       const S = SPEC[d.kind]
       const n = d.buf.length + (d.items ? d.items.length : 0)
       const key = `${d.reason}|${n}|${d.to}|${d.m}|${d.filter.join('')}|${text.locale}`
-      const h = d.proc || d.mach ? (d.kind === 'dealer' ? 3.9 : d.kind === 'furnace' ? 4.9 : d.kind === 'decL' || d.mach ? 3.9 : 3.1) : d.kind === 'crane' ? 4.6 : d.kind === 'hopper' || d.kind === 'cannon' ? 3.1 : d.kind === 'belt' ? 1.5 : d.mobile ? 1.5 : 0.1
+      const h = d.proc || d.mach ? (d.kind === 'dealer' ? 3.9 : d.kind === 'furnace' ? 4.9 : d.kind === 'decL' || d.mach ? 3.9 : 3.1) : d.kind === 'bigCrane' ? 6.4 : d.kind === 'crane' ? 4.6 : d.kind === 'longCannon' || d.kind === 'hopper2' ? 3.8 : isHopper(d) || isCannon(d) || d.kind === 'extractor' ? 3.1 : d.kind === 'belt' ? 1.5 : d.mobile ? 1.5 : 0.1
       const s = world.toScreen(x, h, S.mover ? z + 2.0 : z)
       place(l, s, key + (d.mach ? `|${d.recipe}|${d.obuf.length}` : ''), (e) => {
         e.style.setProperty('--c', colorOf(d))
@@ -189,7 +191,7 @@ export function createUI(text, actions) {
         }
         const n = buildCount(sim, b.id); const max = n >= b.max
         const card = el('div', 'bcard'); card.dataset.id = b.id
-        const img = el('img', 'ico' + (b.id === 'autoCarrier' || b.id === 'omniVac' ? ' gold' : '')); img.src = `assets/icons/${ICON[b.id] || b.id}.jpg`; img.alt = ''
+        const img = el('img', 'ico' + (GOLD.has(b.id) ? ' gold' : '')); img.src = `assets/icons/${ICON[b.id] || b.id}.jpg`; img.alt = ''
         if (b.id in DEC_MAT) img.style.borderColor = MAT_COLORS[DEC_MAT[b.id]]
         const h = el('h3', '', buildName(b.id))
         if (b.max > 1 && b.max < 90) h.append(el('small', '', `${n}/${b.max}`))
@@ -270,10 +272,10 @@ export function createUI(text, actions) {
         return r
       }
       const groups = [
-        ['manage_movers', (d) => SPEC[d.kind].mover || d.kind === 'belt' || d.kind === 'cannon'],
-        ['manage_collect', (d) => d.mobile || d.kind === 'crane'],
+        ['manage_movers', (d) => SPEC[d.kind].mover || d.kind === 'belt' || isCannon(d)],
+        ['manage_collect', (d) => d.mobile || isCrane(d)],
         ['manage_factory', (d) => d.mach],
-        ['manage_procs', (d) => d.proc || d.kind === 'hopper'],
+        ['manage_procs', (d) => d.proc || isHopper(d) || d.kind === 'extractor'],
       ]
       for (const [title, test] of groups) {
         list.append(el('div', 'sec', t(title)))
@@ -335,7 +337,7 @@ export function createUI(text, actions) {
         if (!mo.some(([i]) => i === d.m) && sim.mountains[d.m]) mo.unshift([d.m, mountainName(d.m)])
         field(t('dev_mountain'), select(mo, d.m, (v) => actions.setMountain(d, v)))
       }
-      if (d.kind === 'crane') { const M = sim.mountains[d.m]; field(t('dev_reach'), el('span', 'val', M ? mountainName(M.i) : t('dev_reachNone'))) }
+      if (isCrane(d)) { const M = sim.mountains[d.m]; field(t('dev_reach'), el('span', 'val', M ? mountainName(M.i) : t('dev_reachNone'))) }
       if (isInlet(d) && !d.proc && !d.mach) {
         const any = d.acc.some(Boolean)
         const nodes = any ? d.acc.map((v, c) => (v ? c : -1)).filter((c) => c >= 0).map((c) => { const k = el('span', 'chip on ro', catName(c)); k.style.setProperty('--c', CAT_COLORS[c]); return k }) : [el('span', 'val bad', t('dev_acceptsNone'))]
@@ -386,7 +388,7 @@ export function createUI(text, actions) {
       state.hudT = 0.1
       sim.mats.forEach((v, m) => {
         if (state.lastMats[m] !== v) { state.lastMats[m] = v; matEls[m].querySelector('b').textContent = String(v) }
-        if (m >= 3) matEls[m].classList.toggle('hidden', !(sim.stage >= 3 || v > 0))
+        if (m >= 3) matEls[m].classList.toggle('hidden', m === 6 || !(sim.stage >= 3 || v > 0))
       })
       document.body.classList.toggle('has-goods', sim.stage >= 3 || sim.mats.slice(3).some((v) => v > 0))
       const gk = goalKey(sim)

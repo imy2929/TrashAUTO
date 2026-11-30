@@ -7,7 +7,7 @@ import {
 import { createWorld } from './world.js'
 import { createUI } from './ui.js'
 import { createAudio } from './audio.js'
-import { BUILDS, SPEC, AUTO } from './data.js'
+import { BUILDS, SPEC, AUTO, isHopper } from './data.js'
 
 const $ = (s) => document.querySelector(s)
 const palcade = await Palcade.init({ startScreen: true })
@@ -31,7 +31,7 @@ let story = null
 let fly = null
 const ptr = { cx: 0, cy: 0, live: false, t: 0 }
 let marks = null   // glowing spots: valid destinations while wiring
-const NEEDS_TO = new Set(['carrier', 'cannon', 'crane', 'robovac', 'omniVac', 'press', 'assembler'])
+const NEEDS_TO = new Set(['carrier', 'cannon', 'longCannon', 'crane', 'bigCrane', 'robovac', 'omniVac', 'press', 'assembler', 'decL'])
 let focusT = 0   // seconds the camera keeps looking at newly opened mountains
 const funnelDone = new Set()
 const funnel = (n, name) => { if (!funnelDone.has(n)) { funnelDone.add(n); palcade.world.analytics.logOnboardingFunnelStep(n, name) } }
@@ -99,7 +99,7 @@ function toolPos() {
 function evalPlace() {
   const T = tool; const g = toolPos(); let o
   if (T.def.place === 'line') {
-    if (T.step === 0) { const h = inletAt(sim, g.x, g.z, 0, 0.8); o = h && h.kind === 'hopper' ? { x: h.ix, z: h.iz } : { x: g.x, z: g.z } } else {
+    if (T.step === 0) { const h = sim.devs.filter((e) => isHopper(e) || e.kind === 'extractor').sort((a, b) => Math.hypot(a.ix - g.x, a.iz - g.z) - Math.hypot(b.ix - g.x, b.iz - g.z))[0]; o = h && Math.hypot(h.ix - g.x, h.iz - g.z) < 2.2 ? { x: h.ix, z: h.iz } : { x: g.x, z: g.z } } else {
       const n = inletAt(sim, g.x, g.z, T.move ? T.move.id : 0, 0.9)
       o = { x: T.x1, z: T.z1, x2: n ? n.ix : g.x, z2: n ? n.iz : g.z }
     }
@@ -126,7 +126,7 @@ function updateTool() {
   if (tool.type === 'place') {
     if (tool.move && !sim.byId.has(tool.move.id)) { endTool(); return null }
     const { o, why, cost, len } = evalPlace()
-    world.setGhost({ id: tool.id, x: o.x, z: o.z, x2: o.x2, z2: o.z2, ok: !why, reach: tool.id === 'crane' ? SPEC.crane.reach : SPEC[tool.id] && SPEC[tool.id].mach ? SPEC[tool.id].reach : 0 })
+    world.setGhost({ id: tool.id, x: o.x, z: o.z, x2: o.x2, z2: o.z2, ok: !why, reach: !SPEC[tool.id] ? 0 : SPEC[tool.id].reach || (tool.id === 'cannon' ? SPEC.cannon.max : tool.id === 'extractor' ? SPEC.extractor.near : 0) })
     const line = tool.def.place === 'line'
     const key = line ? (tool.step ? 'tool_line1' : 'tool_line0') : tool.move ? 'tool_move' : tool.def.place === 'mount' ? 'tool_mount' : SPEC[tool.id] && SPEC[tool.id].anchored ? 'tool_spotFixed' : isTouch() ? 'tool_spotTouch' : 'tool_spot'
     ui.setTool({ key, values: key === 'tool_line1' ? { len: Math.round(len) } : key === 'tool_move' ? { name: ui.devName(tool.move) } : undefined, why: why && !(line && tool.step === 1 && why === 'short' && len < 1) ? why : '', cost }, sim)

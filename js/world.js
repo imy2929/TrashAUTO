@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { TREASURE, DEALERS, FLOOR, WORKBENCH, BUTTON_POS, BOUNDS, MAT_COLORS, SPEC, AUTO, NM, JUNK_TYPES, devColor, profile, wobble } from './data.js'
+import { TREASURE, DEALERS, FLOOR, WORKBENCH, BUTTON_POS, BOUNDS, MAT_COLORS, SPEC, AUTO, NM, JUNK_TYPES, devColor, profile, wobble, isCrane, isCannon, isHopper } from './data.js'
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z)
 const easeOutBack = (t) => 1 + 2.7 * Math.pow(t - 1, 3) + 1.7 * Math.pow(t - 1, 2)
@@ -34,7 +34,14 @@ const MODELS = {
   refinery: { url: 'assets/refinery.glb', h: 3.0, yaw: -Math.PI / 2 },
   depot: { url: 'assets/depot.glb', h: 2.4, yaw: -Math.PI / 2 },
 }
-const MODEL_OF = { carrier: 'carrier', autoCarrier: 'carrier', drone: 'drone', hopper: 'hopper', cannon: 'cannon', crane: 'crane', decS: 'decomposer', decC: 'decomposer', decP: 'decomposer', decL: 'refinery', press: 'press', assembler: 'assembler', depot: 'depot', furnace: 'furnace', blast: 'charge', robovac: 'robovac', omniVac: 'robovac' }
+// Upgraded devices reuse a base model, tinted and scaled.
+const VARIANT = {
+  bigCrane: { tint: '#ffd98a', em: '#5a3a00', scale: 1.45 },
+  longCannon: { tint: '#b8c4ce', em: '#1c2a36', scale: 1.35 },
+  hopper2: { tint: '#c8f4ec', em: '#0a4a44', scale: 1.15 },
+  extractor: { tint: '#e3b544', em: '#2a1c00', scale: 0.82 },
+}
+const MODEL_OF = { bigCrane: 'crane', longCannon: 'cannon', hopper2: 'hopper', extractor: 'press', carrier: 'carrier', autoCarrier: 'carrier', drone: 'drone', hopper: 'hopper', cannon: 'cannon', crane: 'crane', decS: 'decomposer', decC: 'decomposer', decP: 'decomposer', decL: 'refinery', press: 'press', assembler: 'assembler', depot: 'depot', furnace: 'furnace', blast: 'charge', robovac: 'robovac', omniVac: 'robovac' }
 
 // ------------------------------------------------------------------ junk item geometry (deliberate low poly)
 
@@ -616,7 +623,9 @@ export async function createWorld(canvas, onProgress) {
       v.base = d.kind === 'omniVac' ? 1.45 : 1
       v.g.add(v.body)
     } else {
-      v.body = models[MODEL_OF[d.kind]].pivot.clone(true); v.body.position.set(d.x, 0, d.z); v.g.add(v.body)
+      const V = VARIANT[d.kind]
+      v.body = V ? tintClone(MODEL_OF[d.kind], V.tint, V.em) : models[MODEL_OF[d.kind]].pivot.clone(true); v.body.position.set(d.x, 0, d.z); v.g.add(v.body)
+      v.base = V ? V.scale : 1
     }
     if (d.zone && !S.mover && d.kind !== 'belt') {
       v.zone = zoneRing(d.zone, matColor(d)); v.zone.position.set(d.ix, 0.035, d.iz); v.g.add(v.zone)
@@ -636,8 +645,9 @@ export async function createWorld(canvas, onProgress) {
     const S = SPEC[d.kind]
     if (d.proc || d.mach) { const t = Math.min(0.85, 0.2 + 0.11 * i); return out.set(d.ix + (d.x - d.ix) * t, 0.25, d.iz + (d.z - d.iz) * t) }
     if (S.mover) return out.set(d.x + 0.75 + (i % 3) * 0.42, 0.24 + Math.floor(i / 6) * 0.36, d.z + 0.1 + (Math.floor(i / 3) % 2) * 0.46)
-    if (d.kind === 'hopper') return out.set(d.x + ((i % 3) - 1) * 0.42, 2.25 + Math.floor(i / 6) * 0.3, d.z + ((Math.floor(i / 3) % 2) - 0.5) * 0.5)
-    if (d.kind === 'cannon') return out.set(d.x - Math.sin(d.dir) * 1.0, 1.9, d.z - Math.cos(d.dir) * 1.0)
+    if (isHopper(d)) return out.set(d.x + ((i % 3) - 1) * 0.42, (d.kind === 'hopper2' ? 2.6 : 2.25) + Math.floor(i / 6) * 0.3, d.z + ((Math.floor(i / 3) % 2) - 0.5) * 0.5)
+    if (isCannon(d)) return out.set(d.x - Math.sin(d.dir) * 1.0, d.kind === 'longCannon' ? 2.5 : 1.9, d.z - Math.cos(d.dir) * 1.0)
+    if (d.kind === 'extractor') return out.set(d.x, 1.9, d.z)
     return out.set(d.x + 0.2, 0.95, d.z)
   }
   const claw = V()
@@ -658,6 +668,7 @@ export async function createWorld(canvas, onProgress) {
     if (S.mover && id !== 'drone') { g = new THREE.Group(); const p = flat(3.2, 2.4, ghostMat); p.position.y = 0.05; const b = models.carrier.pivot.clone(true); b.position.set(-0.55, 0, -0.3); b.rotation.y = Math.PI; g.add(p, b) } else g = models[MODEL_OF[id]].pivot.clone(true)
     g.traverse((n) => { if (n.isMesh) { n.material = ghostMat; n.castShadow = false; n.receiveShadow = false } })
     if (id === 'autoCarrier') g.scale.setScalar(1.15)
+    if (VARIANT[id]) g.scale.setScalar(VARIANT[id].scale)
     g.visible = false; scene.add(g); ghosts[id] = g
     return g
   }
@@ -881,7 +892,7 @@ export async function createWorld(canvas, onProgress) {
         const dist = Math.hypot(T.ix - d.x, T.iz - d.z)
         if (flyers.length < 300) flyers.push({ type: e.item, fx: mx, fy: 2.5, fz: mz, target: () => dropPoint(T, tmpP, 0), t: 0, dur: e.dur, h: 5 + dist * 0.22, rot: Math.random() * 6, trail: true })
         puff(mx, 2.6, mz, '#efe6d2', 5, 1.6); sparkle(mx, 2.6, mz, '#ffd166', 4, 2)
-        if (near(sim, d.x, d.z, 45)) audio.sfx('cannon', near(sim, d.x, d.z, 16) ? 0.75 : 0.3, 0.14)
+        if (near(sim, d.x, d.z, 45) || d.kind === 'longCannon') audio.sfx('cannon', near(sim, d.x, d.z, 16) ? 0.75 : 0.3, 0.14)
         if (near(sim, d.x, d.z, 10)) cam.shake = Math.min(1, cam.shake + 0.12)
         break
       }
@@ -944,6 +955,7 @@ export async function createWorld(canvas, onProgress) {
         break
       }
       case 'droneLoad': { const p = e.node; if (Math.random() < 0.5) sparkle(p.x, 2.2, p.z, '#7ddc8a', 3, 1.5); break }
+      case 'extract': { const H = e.from; fly(e.item, from.set(H.x, 2.4, H.z), () => tmpP.set(e.node.x, 1.4, e.node.z), 0.35, 1.2); break }
       case 'crafted': { const p = e.node; sparkle(p.x, 2.4, p.z, devColor(p), 8, 2.5); puff(p.x, 2.2, p.z, '#efe6d2', 3, 1); if (near(sim, p.x, p.z, 14)) audio.sfx('place', 0.35, 0.2); break }
       case 'jam': { const p = e.node; sparkle(p.x, 2, p.z, '#ffd166', 40, 6); audio.sfx('notice', 1); break }
       case 'courier': audio.sfx('notice', 1); break
@@ -1084,7 +1096,7 @@ export async function createWorld(canvas, onProgress) {
           if (T) link(d.x, d.z, T.ix, T.iz, matColor(d), 0.4)
           if (M && M.curR > 0) { const a = Math.atan2(d.z - M.z, d.x - M.x); link(M.x + Math.cos(a) * M.curR, M.z + Math.sin(a) * M.curR, d.x, d.z, matColor(d), 0.4) }
         }
-      } else if (d.kind === 'crane') {
+      } else if (isCrane(d)) {
         const T = sim.byId.get(d.to)
         const yawM = d.dir
         const yawT = T ? Math.atan2(T.ix - d.x, T.iz - d.z) : yawM
@@ -1093,7 +1105,7 @@ export async function createWorld(canvas, onProgress) {
         v.dip = d.st === 'grab' ? Math.sin(clamp01(1 - d.t / 0.45) * Math.PI) : 0
         v.body.rotation.y = v.dir; v.body.rotation.x = 0
         v.body.children[0].rotation.x = v.dip * 0.2
-        v.body.scale.setScalar(pop)
+        v.body.scale.setScalar(pop * v.base)
         clawPoint(d, v, claw)
         for (let i = 0; i < d.hold.length; i++) dynPush(d.hold[i], claw.x + ((i % 3) - 1) * 0.3, claw.y - Math.floor(i / 3) * 0.28, claw.z + ((i % 2) - 0.5) * 0.3, i, i * 1.7, 0, 0.7)
         if (showLink) {
@@ -1101,17 +1113,24 @@ export async function createWorld(canvas, onProgress) {
           const M = sim.mountains[d.m]
           if (M && M.curR > 0) { const b = Math.atan2(d.z - M.z, d.x - M.x); link(M.x + Math.cos(b) * M.curR, M.z + Math.sin(b) * M.curR, d.x, d.z, matColor(d)) }
         }
-      } else if (d.kind === 'cannon') {
+      } else if (isCannon(d)) {
         const T = sim.byId.get(d.to)
         if (T) d.dir = Math.atan2(T.ix - d.x, T.iz - d.z)
         v.dir = lerpAngle(v.dir, d.dir, Math.min(1, dt * 6))
         v.body.rotation.y = v.dir
-        v.body.scale.set(pop * (1 + v.kick * 0.08), pop * (1 - v.kick * 0.1), pop * (1 - v.kick * 0.12))
+        v.body.scale.set(v.base * pop * (1 + v.kick * 0.08), v.base * pop * (1 - v.kick * 0.1), v.base * pop * (1 - v.kick * 0.12))
         if (showLink && T) link(d.x, d.z, T.ix, T.iz, matColor(d), 0.7)
-      } else if (d.kind === 'hopper') {
-        v.body.scale.setScalar(pop)
+      } else if (isHopper(d)) {
+        v.body.scale.setScalar(pop * v.base)
         const n = Math.min(12, d.buf.length)
         for (let i = 0; i < n; i++) { dropPoint(d, tmpP, i); dynPush(d.buf[i], tmpP.x, tmpP.y, tmpP.z, i, i * 1.7, 0, 0.66) }
+        if (d.reason === 'clogged' && Math.random() < dt * 6) smoke.spawn(d.x + (Math.random() - 0.5), 2.6, d.z + (Math.random() - 0.5), 0, 1.2, 0, 1.4, 0.4, 1.2, '#2b2620', '#4a4036', 0.55, -0.2, 0.5)
+      } else if (d.kind === 'extractor') {
+        const H = sim.byId.get(d.src)
+        const pump = d.reason === 'working' ? Math.sin(time * 9) * 0.05 : 0
+        v.body.scale.set(pop * v.base, pop * v.base * (1 + pump), pop * v.base)
+        for (let i = 0; i < Math.min(6, d.buf.length); i++) dynPush(d.buf[i], d.x + ((i % 3) - 1) * 0.4, 0.3 + Math.floor(i / 3) * 0.4, d.z + 1.2, 0, i * 1.3, 0, 0.62)
+        if (H) link(H.x, H.z, d.x, d.z, MAT_COLORS[3], 0.32)   // the suction hose
       }
       if (v.zone) {
         const inside = P.nearNode === d.id
@@ -1130,8 +1149,8 @@ export async function createWorld(canvas, onProgress) {
       const r = (SPEC[sel.kind].r || 1.2) + 0.6
       selRing.visible = sel.kind !== 'belt'
       selRing.position.set(sel.x, 0.06, sel.z); selRing.scale.setScalar(r * (1 + 0.05 * Math.sin(time * 6))); selRing.rotation.z -= dt * 1.2
-      reachRing.visible = sel.kind === 'crane' || sel.mach
-      if (reachRing.visible) { reachRing.position.set(sel.x, 0.05, sel.z); reachRing.scale.setScalar(sel.mach ? SPEC[sel.kind].reach : SPEC.crane.reach) }
+      reachRing.visible = isCrane(sel) || !!sel.mach || sel.kind === 'cannon'
+      if (reachRing.visible) { reachRing.position.set(sel.x, 0.05, sel.z); reachRing.scale.setScalar(SPEC[sel.kind].reach || SPEC[sel.kind].max) }
     } else { selRing.visible = false; reachRing.visible = false }
     // blasting charges
     charges.forEach((g, i) => {

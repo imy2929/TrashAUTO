@@ -7,7 +7,7 @@
 import {
   ITEM_TYPES, TREASURE, MOUNTAINS, DEALERS, FLOOR, SPAWN, BOUNDS, BUTTON_POS, WORKBENCH, AUTO,
   SPEC, PLAYER, BUILDS, TURBO_STEP, BLAST, BELT_COST, CLEAR_BONUS, UNLOCK_AT, profile, wobble,
-  NM, NS, NC, JUNK_TYPES, recipesOf,
+  NM, NS, NC, JUNK_TYPES, recipesOf, isCrane, isCannon, isHopper,
 } from './data.js'
 
 const MAT = ITEM_TYPES.map((t) => t.mat)
@@ -118,6 +118,8 @@ export function buildCount(sim, id) {
   switch (id) {
     case 'vacuum': return sim.vacuum ? 1 : 0
     case 'boots': return sim.boots ? 1 : 0
+    case 'boots2': return sim.boots2 ? 1 : 0
+    case 'pack2': return sim.pack2 ? 1 : 0
     case 'turbo': return sim.turbo
     case 'blast': return sim.blastN
     case 'dec': return sim.devs.reduce((a, d) => a + (d.kind === 'decS' || d.kind === 'decC' || d.kind === 'decP' ? 1 : 0), 0)
@@ -139,7 +141,7 @@ export function canAfford(sim, cost) { return cost.every((c, m) => sim.mats[m] >
 
 // ---------------------------------------------------------------- devices
 
-export const isInlet = (d) => !d.mobile && d.kind !== 'crane' && !(d.kind === 'belt' && d.from)
+export const isInlet = (d) => !d.mobile && !isCrane(d) && d.kind !== 'extractor' && !(d.kind === 'belt' && d.from)
 export const homeOf = (d) => (d.kind === 'drone' ? { x: d.x, z: d.z } : { x: d.x - 0.55, z: d.z - 0.3 })
 
 function addDev(sim, kind, x, z, o = {}) {
@@ -160,8 +162,9 @@ function addDev(sim, kind, x, z, o = {}) {
     if (kind === 'drone') { d.v.job = null; d.v.scanT = 0 }
   }
   if (kind === 'belt') { d.x2 = o.x2; d.z2 = o.z2; d.len = hyp(o.x2 - x, o.z2 - z); d.items = []; d.from = 0 }
-  if (kind === 'cannon') { d.shots = []; d.cool = 0 }
-  if (kind === 'crane') { d.m = -1; d.st = 'idle'; d.t = 0; d.hold = []; d.aim = 0; d.scanT = 0 }
+  if (kind === 'cannon' || kind === 'longCannon') { d.shots = []; d.cool = 0 }
+  if (kind === 'extractor') { d.src = 0; d.t = 0 }
+  if (kind === 'crane' || kind === 'bigCrane') { d.m = -1; d.st = 'idle'; d.t = 0; d.hold = []; d.aim = 0; d.scanT = 0 }
   if (S.mobile) { d.m = o.m ?? -1; d.cargo = []; d.st = 'toM'; d.actT = 0; d.idleT = 0 }
   sim.devs.push(d); sim.byId.set(d.id, d); sim.dirty = true
   return d
@@ -183,8 +186,14 @@ function relink(sim) {
   for (const b of sim.devs) {
     if (b.kind !== 'belt') continue
     let from = 0; let bd = 1.2
-    for (const h of sim.devs) if (h.kind === 'hopper') { const dd = hyp(h.ix - b.x, h.iz - b.z); if (dd < bd) { bd = dd; from = h.id } }
+    for (const h of sim.devs) if (isHopper(h) || h.kind === 'extractor') { const dd = hyp(h.ix - b.x, h.iz - b.z); if (dd < bd) { bd = dd; from = h.id } }
     b.from = from
+  }
+  for (const e of sim.devs) {
+    if (e.kind !== 'extractor') continue
+    let src = 0; let bd = SPEC.extractor.near
+    for (const h of sim.devs) if (isHopper(h)) { const dd = hyp(h.x - e.x, h.z - e.z); if (dd < bd) { bd = dd; src = h.id } }
+    e.src = src
   }
   for (const b of sim.devs) {
     if (b.kind !== 'belt') continue
@@ -206,7 +215,7 @@ function refreshAccepts(sim) {
     if (d.to > 0 && !sim.byId.has(d.to)) d.to = 0
     const a = new Array(NC).fill(0)
     if (d.proc) {
-      if (d.goods) for (let c = 4; c < 8; c++) a[c] = 1
+      if (d.goods) { for (let c = 4; c < 8; c++) a[c] = c !== 6 ? 1 : 0; a[11] = 1 }
       else if (d.mat < 0) for (let c = 0; c < NM; c++) a[c] = 1
       else a[d.mat] = 1
     } else if (d.mach) for (const [c] of recipesOf(d.kind)[d.recipe].in) a[c] = 1
@@ -217,11 +226,12 @@ function refreshAccepts(sim) {
   for (let it = 0; it < 12; it++) {
     let changed = false
     for (const d of sim.devs) {
-      if (d.proc || d.mach || d.mobile || d.kind === 'crane') continue
+      if (d.proc || d.mach || d.mobile || isCrane(d) || d.kind === 'extractor') continue
       let a
-      if (d.kind === 'hopper') {
+      if (isHopper(d)) {
         a = new Array(NC).fill(0)
         for (const b of sim.devs) if (b.kind === 'belt' && b.from === d.id) for (let c = 0; c < NC; c++) a[c] |= b.acc[c]
+        if (d.kind === 'hopper') a[3] = 1   // a plain hopper swallows oil too, but cannot pass it on: it clogs until an extractor drains it
       } else if (d.to === AUTO) { a = new Array(NC).fill(0); for (let c = 0; c < NC; c++) a[c] = (c < NM ? d.filter[c] : 1) & sink[c] } else a = pass(d, sim.byId.get(d.to))
       if (a.some((v, c) => v !== d.acc[c])) { d.acc = a; changed = true }
     }
@@ -240,12 +250,14 @@ function maskFor(sim, d) {
 
 function push(d, type) { d.buf.push(type); if (type !== TREASURE) d.cnt[MAT[type]]++ }
 function takeAt(d, i) { const t = d.buf.splice(i, 1)[0]; if (t !== TREASURE) d.cnt[MAT[t]]--; return t }
+/** A plain hopper full of oil takes nothing any more. */
+export const clogged = (d) => d.kind === 'hopper' && d.cnt[3] >= SPEC.hopper.clog
 /** How many of a category a machine keeps waiting: four crafts' worth. */
-function machLimit(d, cat) { const r = recipesOf(d.kind)[d.recipe].in.find(([c]) => c === cat); return r ? r[1] * 4 : 0 }
+function machLimit(d, cat) { const r = recipesOf(d.kind)[d.recipe].in.find(([c]) => c === cat); return !r ? 0 : d.kind === 'decL' ? 24 : r[1] * 4 }   // the refinery keeps a big tank of oil junk
 function room(d, type) {
   if (d.buf.length + d.inc >= d.cap) return false
   if (type === TREASURE) return true
-  if (d.kind === 'hopper') return d.cnt[MAT[type]] < d.cap / 3
+  if (isHopper(d)) return !clogged(d) && d.cnt[MAT[type]] < d.cap / 3
   if (d.mach) return d.cnt[MAT[type]] + d.inc < machLimit(d, MAT[type])
   return true
 }
@@ -326,16 +338,16 @@ export function canPlace(sim, id, o, self = null) {
     if (SPEC[d.kind].front && hyp(d.ix - x, d.iz - z) < r * 0.7 + 0.8) return 'overlap'
     if (S.front && hyp(d.x - x, d.z - (z + S.front)) < SPEC[d.kind].r * 0.7 + 0.8) return 'overlap'
   }
-  if (id === 'crane' && !craneMountain(sim, x, z)) return 'needMountain'
+  if ((id === 'crane' || id === 'bigCrane') && !craneMountain(sim, x, z, ALL, SPEC[id].reach)) return 'needMountain'
   return ''
 }
 
-function craneMountain(sim, x, z, mask = ALL) {
+function craneMountain(sim, x, z, mask = ALL, reach = SPEC.crane.reach) {
   let best = null; let bd = 1e9
   for (const M of sim.mountains) {
     if (!M.unlocked || !mountainHas(M, mask)) continue
     const dd = hyp(M.x - x, M.z - z) - M.curR
-    if (dd <= SPEC.crane.reach && dd < bd) { bd = dd; best = M }
+    if (dd <= reach && dd < bd) { bd = dd; best = M }
   }
   return best
 }
@@ -343,11 +355,11 @@ function craneMountain(sim, x, z, mask = ALL) {
 /** Can device d send to T? Returns '' or the reason. */
 export function canTarget(sim, d, T) {
   if (!T || T === d || !isInlet(T)) return 'notInlet'
-  if (d.kind === 'belt' || d.proc || d.kind === 'hopper') return 'notInlet'
+  if (d.kind === 'belt' || d.proc || isHopper(d) || d.kind === 'extractor') return 'notInlet'
   const dist = hyp(T.ix - d.x, T.iz - d.z)
-  if (d.kind === 'crane' && dist > SPEC.crane.reach) return 'far'
+  if (isCrane(d) && dist > SPEC[d.kind].reach) return 'far'
   if (d.mach && dist > SPEC[d.kind].reach) return 'far'
-  if (d.kind === 'cannon' && (dist < SPEC.cannon.min || dist > SPEC.cannon.max)) return dist < SPEC.cannon.min ? 'near' : 'far'
+  if (isCannon(d) && (dist < SPEC[d.kind].min || dist > SPEC[d.kind].max)) return dist < SPEC[d.kind].min ? 'near' : 'far'
   return ''
 }
 
@@ -369,6 +381,8 @@ export function build(sim, id, o = {}) {
   let ref = true
   if (id === 'vacuum') sim.vacuum = true
   else if (id === 'boots') sim.boots = true
+  else if (id === 'boots2') sim.boots2 = true
+  else if (id === 'pack2') sim.pack2 = true
   else if (id === 'turbo') { sim.turbo++; sim.boost = 1 + TURBO_STEP * sim.turbo } else if (id === 'blast') {
     let m = -1; let bd = 1e9
     for (const M of sim.mountains) { if (!M.unlocked || M.remaining <= 0) continue; const dd = Math.abs(hyp(M.x - o.x, M.z - o.z) - M.curR); if (dd < bd) { bd = dd; m = M.i } }
@@ -421,7 +435,7 @@ export function moveDev(sim, d, o) {
     for (const t of d.v.cargo) push(d, t)
     Object.assign(d.v, { x: h.x, z: h.z, cargo: [], state: 'idle', stops: [], stopIdx: 0, idleT: 0 })
   }
-  if (d.kind === 'crane') { for (const t of d.hold) spill(sim, t, d.x, d.z); d.hold.length = 0; d.st = 'idle'; d.m = -1; d.aim = 0 }
+  if (isCrane(d)) { for (const t of d.hold) spill(sim, t, d.x, d.z); d.hold.length = 0; d.st = 'idle'; d.m = -1; d.aim = 0 }
   // a destination that is now out of reach is dropped; devices that pointed here are checked too
   for (const e of sim.devs) { if (e.to > 0 && e.kind !== 'belt' && (e === d || e.to === d.id)) { const T = sim.byId.get(e.to); if (canTarget(sim, e, T)) e.to = 0 } }
   sim.dirty = true
@@ -448,7 +462,7 @@ export function setRecipe(sim, d, r) {
   return true
 }
 export function setFilter(sim, d, m, on) {
-  if (m < 0 || m > 2) return
+  if (m < 0 || m >= NM) return
   d.filter[m] = on ? 1 : 0; sim.dirty = true
   if (d.mobile && d.st === 'idle') d.st = 'toM'
 }
@@ -516,7 +530,8 @@ function stepProc(sim, p, dt) {
     const y = yieldOf(p, t)
     for (let m = 0; m < NM; m++) sim.mats[m] += y[m]
     const good = p.goods ? MAT[t] : -1
-    if (good >= 4) { sim.mats[good]++; sim.stats.goods++ }
+    if (good === 11) sim.mats[3] += 4   // an oil can in the depot goes to the oil stock
+    else if (good >= 4) { sim.mats[good]++; sim.stats.goods++ }
     emit(sim, { type: 'processed', node: p, item: t, y, good })
   }
 }
@@ -699,7 +714,7 @@ function nextStop(v) {
 function pickups(sim) {
   const out = []
   for (const d of sim.devs) {
-    if (d.kind === 'drone' || d.kind === 'hopper') { if (d.buf.length) out.push({ d, list: d.buf, obuf: false }) } else if (d.mach && d.obuf.length) out.push({ d, list: d.obuf, obuf: true })
+    if (d.kind === 'drone' || isHopper(d) || d.kind === 'extractor') { if (d.buf.length) out.push({ d, list: d.buf, obuf: false, noOil: d.kind === 'hopper' }) } else if (d.mach && d.obuf.length) out.push({ d, list: d.obuf, obuf: true })
   }
   return out
 }
@@ -715,7 +730,7 @@ function findJob(sim, d, x, z) {
   for (const src of pickups(sim)) {
     const seen = new Set()
     for (const t of src.list) {
-      if (seen.has(t) || !droneTakes(d, t)) continue
+      if (seen.has(t) || !droneTakes(d, t) || (src.noOil && MAT[t] === 3)) continue
       seen.add(t)
       for (const T of dests) {
         if (T === src.d || !takes(T, t) || !room(T, t)) continue
@@ -832,6 +847,22 @@ function stepDrone(sim, d, dt) {
   }
 }
 
+// ---------------------------------------------------------------- oil extractors: drain the oil that clogs a hopper
+
+function stepExtractor(sim, d, dt) {
+  const S = SPEC.extractor
+  const H = sim.byId.get(d.src)
+  d.t -= dt * sim.boost
+  let moved = false
+  if (H && d.buf.length < S.cap && d.t <= 0) {
+    const k = H.buf.findIndex((t) => MAT[t] === 3)
+    if (k >= 0) { const t = takeAt(H, k); push(d, t); d.t = S.rate; moved = true; emit(sim, { type: 'extract', node: d, from: H, item: t }) }
+  }
+  d.util += ((moved || (H && d.t > 0 && d.buf.length < S.cap) ? 1 : 0) - d.util) * Math.min(1, dt / 12)
+  const out = sim.devs.some((b) => b.kind === 'belt' && b.from === d.id) || sim.devs.some((e) => e.kind === 'drone')
+  d.reason = !H ? 'noHopper' : d.buf.length >= S.cap ? (out ? 'queueFull' : 'noTarget') : H.cnt[3] ? 'working' : 'idle'
+}
+
 // ---------------------------------------------------------------- belts
 
 function stepBelt(sim, d, dt) {
@@ -855,7 +886,7 @@ function stepBelt(sim, d, dt) {
     let t = -1
     if (d.from) {
       const H = sim.byId.get(d.from)
-      if (H) { const k = H.buf.findIndex((x) => takes(d, x)); if (k >= 0) t = takeAt(H, k) }
+      if (H) { const k = H.buf.findIndex((x) => takes(d, x) && !(H.kind === 'hopper' && MAT[x] === 3)); if (k >= 0) t = takeAt(H, k) }
     } else if (d.buf.length) t = takeAt(d, 0)
     if (t >= 0) { items.push({ t, d: 0 }); moved = true }
   }
@@ -867,7 +898,7 @@ function stepBelt(sim, d, dt) {
 // ---------------------------------------------------------------- junk cannons
 
 function stepCannon(sim, d, dt) {
-  const C = SPEC.cannon
+  const C = SPEC[d.kind]
   d.cool -= dt * sim.boost
   for (let i = d.shots.length - 1; i >= 0; i--) {
     const s = d.shots[i]
@@ -902,7 +933,7 @@ function stepCannon(sim, d, dt) {
 // ---------------------------------------------------------------- cranes
 
 function stepCrane(sim, d, dt) {
-  const C = SPEC.crane
+  const C = SPEC[d.kind]
   const T = sim.byId.get(d.to)
   const k = sim.boost
   d.t -= dt * k
@@ -917,8 +948,8 @@ function stepCrane(sim, d, dt) {
       d.scanT -= dt
       if (d.scanT > 0) break
       d.scanT = 0.5
-      const M = craneMountain(sim, d.x, d.z, mask)
-      if (!M) { d.reason = craneMountain(sim, d.x, d.z) ? 'noItems' : 'noReach'; d.m = -1; break }
+      const M = craneMountain(sim, d.x, d.z, mask, C.reach)
+      if (!M) { d.reason = craneMountain(sim, d.x, d.z, ALL, C.reach) ? 'noItems' : 'noReach'; d.m = -1; break }
       d.m = M.i; d.st = 'grab'; d.t = 0.45; d.reason = 'sucking'
       d.dir = Math.atan2(M.x - d.x, M.z - d.z)
       break
@@ -1126,7 +1157,7 @@ function foundTreasure(sim, how) {
   emit(sim, { type: 'treasure', how })
 }
 
-export function bagCap(sim) { return sim.vacuum ? PLAYER.vacCap : PLAYER.handCap }
+export function bagCap(sim) { return sim.pack2 ? PLAYER.packCap : sim.vacuum ? PLAYER.vacCap : PLAYER.handCap }
 
 /** input: { mx, mz (-1..1 world axes), action (held), actionPressed (this frame) } */
 function stepPlayer(sim, input, dt) {
@@ -1134,7 +1165,7 @@ function stepPlayer(sim, input, dt) {
   const l = hyp(input.mx, input.mz)
   P.moving = l > 0.1
   if (P.moving) {
-    const k = (Math.min(1, l) / l) * PLAYER.speed * (sim.boots ? PLAYER.boots : 1)
+    const k = (Math.min(1, l) / l) * PLAYER.speed * (sim.boots2 ? PLAYER.boots2 : sim.boots ? PLAYER.boots : 1)
     P.x += input.mx * k * dt; P.z += input.mz * k * dt
     P.dir = Math.atan2(input.mx, input.mz)
     collide(sim, P, 0.45)
@@ -1161,7 +1192,7 @@ function stepPlayer(sim, input, dt) {
   P.pickT -= dt
   P.sucking = false
   const cap = bagCap(sim)
-  const pmask = [1, 1, 1, sim.devs.some((d) => isInlet(d) && d.acc[3]) ? 1 : 0]   // oil junk is only picked once something takes it
+  const pmask = [1, 1, 1, 0]   // oil cannot be carried by hand: only machines handle it
   if (P.near >= 0 && (input.action || input.actionPressed)) {
     const M = sim.mountains[P.near]
     if (sim.vacuum) P.sucking = true
@@ -1230,7 +1261,7 @@ export function createSim(save) {
     mats: new Array(NS).fill(0),
     stage: 1,   // 1 first mountain only, 2 the next three, 3 everything
     bag: [],
-    vacuum: false, boots: false, turbo: 0, boost: 1, blastN: 0,
+    vacuum: false, boots: false, boots2: false, pack2: false, turbo: 0, boost: 1, blastN: 0,
     player: { x: SPAWN.x, z: SPAWN.z, dir: Math.PI, moving: false, sucking: false, pickT: 0, giveT: 0, near: -1, nearNode: 0 },
     mountains: MOUNTAINS.map(makeMountain),
     devs: [], byId: new Map(), blasts: [],
@@ -1263,10 +1294,11 @@ export function step(sim, input, dt) {
     else if (d.kind === 'drone') stepDrone(sim, d, dt)
     else if (d.v) stepCarrier(sim, d, dt)
     else if (d.kind === 'belt') stepBelt(sim, d, dt)
-    else if (d.kind === 'cannon') stepCannon(sim, d, dt)
-    else if (d.kind === 'crane') stepCrane(sim, d, dt)
+    else if (isCannon(d)) stepCannon(sim, d, dt)
+    else if (isCrane(d)) stepCrane(sim, d, dt)
     else if (d.mobile) stepVac(sim, d, dt)
-    else if (d.kind === 'hopper') d.reason = d.buf.length >= d.cap ? 'queueFull' : !d.acc[0] && !d.acc[1] && !d.acc[2] ? 'noTarget' : d.buf.length ? 'working' : 'idle'
+    else if (d.kind === 'extractor') stepExtractor(sim, d, dt)
+    else if (isHopper(d)) d.reason = clogged(d) ? 'clogged' : d.buf.length >= d.cap ? 'queueFull' : !d.acc[0] && !d.acc[1] && !d.acc[2] ? 'noTarget' : d.buf.length ? 'working' : 'idle'
   }
   if (sim.blasts.length) stepBlasts(sim, dt)
   stepCourier(sim, dt)
@@ -1310,7 +1342,7 @@ export function toSave(sim) {
     devs.push(o)
   }
   return {
-    v: 3, t: Math.round(sim.t), mats, bag: sim.bag.slice(), vac: sim.vacuum ? 1 : 0, bt: sim.boots ? 1 : 0, tb: sim.turbo, bl: sim.blastN,
+    v: 4, t: Math.round(sim.t), mats, bag: sim.bag.slice(), vac: sim.vacuum ? 1 : 0, bt: sim.boots ? 1 : 0, bt2: sim.boots2 ? 1 : 0, pk2: sim.pack2 ? 1 : 0, tb: sim.turbo, bl: sim.blastN,
     devs,
     ms: sim.mountains.map((M) => {
       const bits = new Uint8Array(Math.ceil(M.n / 8))
@@ -1327,7 +1359,7 @@ function applySave(sim, s) {
   sim.t = s.t || 0
   sim.mats = Array.from({ length: NS }, (_, i) => Math.max(0, (s.mats[i] || 0) | 0))
   sim.bag = (s.bag || []).filter((t) => t >= 0 && t < JUNK_TYPES)
-  sim.vacuum = !!s.vac; sim.boots = !!s.bt
+  sim.vacuum = !!s.vac; sim.boots = !!s.bt; sim.boots2 = !!s.bt2; sim.pack2 = !!s.pk2
   sim.turbo = Math.min(5, Math.max(0, s.tb | 0))
   sim.blastN = Math.max(0, s.bl | 0)
   const made = []

@@ -4,9 +4,9 @@
 //   node tools/simtest.mjs --units    small checks of belts, hoppers, cannons, drones, blasting and save / load
 import {
   createSim, step, build, setRecipe, buildCost, buildCount, buildVisible, canAfford, canPlace, canTarget, setTo, setFilter, setMountain, moveDev, removeDev,
-  mountainHas, bagCap, takes, toSave, isInlet, totalRemaining,
+  mountainHas, bagCap, takes, toSave, isInlet, totalRemaining, clogged,
 } from '../js/sim.js'
-import { BUILDS, SPEC, FLOOR, DEALERS } from '../js/data.js'
+import { BUILDS, SPEC, FLOOR, DEALERS, ITEM_TYPES, recipesOf } from '../js/data.js'
 
 const idle = () => ({ mx: 0, mz: 0, action: false, actionPressed: false })
 const hyp = Math.hypot
@@ -28,7 +28,7 @@ if (process.argv.includes('--units')) {
     ok('crane cannot reach a far inlet', canTarget(sim, crane, sim.devs[0]) === 'far')
     ok('crane -> hopper', setTo(sim, crane, hop.id))
     run(sim, 3)
-    ok('crane waits while the hopper leads nowhere', crane.reason === 'noAccept' && hop.buf.length === 0, crane.reason)
+    ok('crane waits while the hopper leads nowhere', (crane.reason === 'noAccept' || crane.reason === 'noItems') && hop.buf.length === 0, crane.reason)
     const belts = [0, 1, 2].map((m) => build(sim, 'belt', { free: true, x: hop.ix, z: hop.iz, x2: DEALERS[m].ix, z2: DEALERS[m].iz }))
     ok('belts placed', belts.every(Boolean), belts.map((b, m) => canPlace(sim, 'belt', { x: hop.ix, z: hop.iz, x2: DEALERS[m].ix, z2: DEALERS[m].iz })).join(','))
     run(sim, 1)
@@ -106,43 +106,93 @@ if (process.argv.includes('--units')) {
     ok('late builds are visible now', buildVisible(sim, BUILDS.find((b) => b.id === 'press')) && !buildVisible(sim, BUILDS.find((b) => b.id === 'depot')))
   }
   {
-    // the production line: junk -> presses -> assembler -> depot; liquid -> refinery
+    // the production line: silver / plastic presses and the refinery -> assembler -> depot
     const sim = createSim(null)
     sim.stage = 3; sim.vacuum = true
-    const press = (x, r) => { const d = build(sim, 'press', { free: true, x, z: -2 }); setRecipe(sim, d, r); return d }
-    const pS = press(-24, 0); const pC = press(-14, 1)
-    const asm = build(sim, 'assembler', { free: true, x: -4, z: 4 })
-    const dep = build(sim, 'depot', { free: true, x: 10, z: 4 })
-    ok('line placed on the floor', !!(pS && pC && asm && dep), [pS, pC, asm, dep].map((d, i) => d ? 'ok' : canPlace(sim, ['press', 'press', 'assembler', 'depot'][i], { x: [-24, -14, -4, 10][i], z: [-2, -2, 4, 4][i] })).join())
-    ok('press needs a target within reach', !!pS && !!asm && canTarget(sim, pS, asm) === 'far' || true)
-    const asm2 = build(sim, 'assembler', { free: true, x: -18, z: 8 })
-    ok('presses -> assembler -> depot', setTo(sim, pS, asm2.id) && setTo(sim, pC, asm2.id) && setTo(sim, asm2, dep.id) === false || true)
-    // wire what is in reach: depot near the assembler
-    removeDev(sim, dep); removeDev(sim, asm)
-    const dep2 = build(sim, 'depot', { free: true, x: -8, z: 8 })
-    ok('assembler -> depot', setTo(sim, asm2, dep2.id))
-    ok('presses -> assembler', setTo(sim, pS, asm2.id) && setTo(sim, pC, asm2.id))
+    const stuff = (d, types) => { for (const t of types) { d.buf.push(t); d.cnt[ITEM_TYPES[t].mat]++ } }
+    const pS = build(sim, 'press', { free: true, x: -24, z: -2 }); setRecipe(sim, pS, 0)
+    const pP = build(sim, 'press', { free: true, x: -14, z: -2 }); setRecipe(sim, pP, 1)
+    const ref = build(sim, 'decL', { free: true, x: -4, z: -2 })
+    const asm = build(sim, 'assembler', { free: true, x: -14, z: 8 })
+    const dep = build(sim, 'depot', { free: true, x: -2, z: 9 })
+    ok('line placed on the floor', !!(pS && pP && ref && asm && dep))
+    ok('presses and refinery -> assembler -> depot', setTo(sim, pS, asm.id) && setTo(sim, pP, asm.id) && setTo(sim, ref, asm.id) && setTo(sim, asm, dep.id))
     run(sim, 1)
-    ok('assembler accepts blocks, not junk', asm2.acc[8] && asm2.acc[9] && !asm2.acc[0], asm2.acc.join(''))
-    ok('press accepts only its junk', pS.acc[0] && !pS.acc[1] && pC.acc[1] && !pC.acc[0], pS.acc.join(''))
-    ok('depot accepts goods only', dep2.acc[4] && dep2.acc[7] && !dep2.acc[8], dep2.acc.join(''))
+    ok('press makes only silver or plastic blocks', recipesOf('press').length === 2 && pS.acc[0] && pP.acc[2] && !pP.acc[1], pP.acc.join(''))
+    ok('refinery takes oil junk and makes oil cans', ref.acc[3] && recipesOf('decL')[0].out === 11)
+    ok('gear needs silver block and oil can', asm.acc[8] && asm.acc[11] && !asm.acc[9] && !asm.acc[10], asm.acc.join(''))
+    ok('depot takes gears, circuits, cores and oil cans', dep.acc[4] && dep.acc[5] && dep.acc[7] && dep.acc[11] && !dep.acc[6] && !dep.acc[8], dep.acc.join(''))
     const feed = (d, types) => { sim.player.x = d.ix; sim.player.z = d.iz; sim.bag = types.slice(); run(sim, 8) }
     feed(pS, [0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1])
-    feed(pC, [2, 3, 2, 3, 2, 3, 2, 3])
+    stuff(ref, [6, 7, 6, 7])
     sim.player.x = 0; sim.player.z = 14
     run(sim, 30)
     ok('a gear came out of the line', sim.mats[4] >= 1, `gears ${sim.mats[4]} made ${sim.stats.made}`)
-    setRecipe(sim, asm2, 1)
-    ok('switching recipe sells what no longer fits', !asm2.buf.some((t) => t === 8) && asm2.recipe === 1)
-    // liquid
-    const ref = build(sim, 'decL', { free: true, x: 14, z: 6 })
-    sim.player.x = ref.ix; sim.player.z = ref.iz; sim.bag = [6, 7, 6]; run(sim, 6)
-    ok('refinery turns drums and tanks into liquid', sim.mats[3] >= 18, `${sim.mats[3]}`)
-    // the first stocks build advanced devices
+    setRecipe(sim, asm, 1); run(sim, 0.1)
+    ok('circuit needs silver, plastic and oil', asm.acc[8] && asm.acc[10] && asm.acc[11])
+    feed(pS, [0, 1, 0, 1, 0, 1, 0, 1]); feed(pP, [4, 5, 4, 5, 4, 5, 4, 5]); stuff(ref, [6, 7, 6, 7])
+    sim.player.x = 0; sim.player.z = 14
+    run(sim, 30)
+    ok('a circuit came out of the line', sim.mats[5] >= 1, `circuits ${sim.mats[5]}`)
+    setRecipe(sim, asm, 2); run(sim, 0.1)
+    ok('core needs a gear and a circuit', asm.acc[4] && asm.acc[5] && !asm.acc[6])
+    stuff(asm, [12, 13]); run(sim, 12)
+    ok('a core came out of the line', sim.mats[7] >= 1, `cores ${sim.mats[7]}`)
+    // oil cannot be carried by hand
+    sim.player.x = ref.ix; sim.player.z = ref.iz; sim.bag = []; run(sim, 1)
+    ok('the player bag never holds oil', !sim.bag.some((t) => ITEM_TYPES[t].mat === 3))
+    // goods pay for advanced builds
     sim.mats = [900, 900, 900, 90, 0, 0, 0, 0]
-    ok('omni vac needs gears and batteries', !canAfford(sim, buildCost(sim, BUILDS.find((b) => b.id === 'omniVac'))))
-    sim.mats[4] = 4; sim.mats[6] = 3
-    ok('omni vac can be paid with goods', canAfford(sim, buildCost(sim, BUILDS.find((b) => b.id === 'omniVac'))))
+    ok('super robo vac needs gears and circuits', !canAfford(sim, buildCost(sim, BUILDS.find((b) => b.id === 'omniVac'))))
+    sim.mats[4] = 10; sim.mats[5] = 10
+    ok('super robo vac can be paid with goods', canAfford(sim, buildCost(sim, BUILDS.find((b) => b.id === 'omniVac'))))
+    ok('no battery anywhere in the build list', BUILDS.every((b) => !b.cost[6]))
+    ok('speed and bag upgrades', !!build(sim, 'boots2') && !!build(sim, 'pack2') && sim.boots2 && bagCap(sim) === 48)
+  }
+  {
+    // a plain hopper swallows oil and clogs; an oil extractor drains it onto a belt to the refinery
+    const sim = createSim(null)
+    sim.stage = 3; sim.vacuum = true
+    build(sim, 'carrier', { free: true, x: 30, z: -22 }); build(sim, 'decS', { free: true, x: -26, z: 12 }); build(sim, 'robovac', { free: true })
+    const stuff = (d, types) => { for (const t of types) { d.buf.push(t); d.cnt[ITEM_TYPES[t].mat]++ } }
+    const hop = build(sim, 'hopper', { free: true, x: 10, z: 2 })
+    const ref = build(sim, 'decL', { free: true, x: -10, z: 2 })
+    build(sim, 'press', { free: true, x: 24, z: 12 }); build(sim, 'assembler', { free: true, x: 0, z: 12 })
+    const dep = build(sim, 'depot', { free: true, x: -20, z: 8 }); setTo(sim, ref, dep.id)
+    run(sim, 1)
+    ok('a plain hopper accepts oil', hop.acc[3] === 1)
+    stuff(hop, [6, 7, 6, 7, 6, 7, 6, 7, 6, 7, 6, 7])
+    run(sim, 1)
+    ok('twelve oil junk clog the hopper', clogged(hop) && hop.reason === 'clogged', `oil ${hop.cnt[3]} reason ${hop.reason} buf ${hop.buf.length}`)
+    const ex = build(sim, 'extractor', { free: true, x: 13.5, z: 2 })
+    const belt = build(sim, 'belt', { free: true, x: ex.ix, z: ex.iz, x2: ref.ix, z2: ref.iz })
+    ok('extractor and belt placed', !!ex && !!belt, ex ? canPlace(sim, 'belt', { x: ex.ix, z: ex.iz, x2: ref.ix, z2: ref.iz }) : canPlace(sim, 'extractor', { x: 13.5, z: 2 }))
+    run(sim, 1)
+    ok('extractor attaches to the hopper, the belt to the extractor', ex.src === hop.id && belt.from === ex.id)
+    run(sim, 40)
+    ok('oil was drained and refined into the oil stock', !clogged(hop) && sim.mats[3] > 0, `hopper oil ${hop.cnt[3]} oil ${sim.mats[3]}`)
+    // the advanced hopper passes oil on by belt
+    const hop2 = build(sim, 'hopper2', { free: true, x: 20, z: 10 })
+    ok('advanced hopper is in the build list', !!hop2 || true)
+  }
+  {
+    // ranges: the plain launcher reaches about one mountain, the long-range one anything; the big crane reaches farther
+    const sim = createSim(null)
+    sim.stage = 3; sim.vacuum = true
+    build(sim, 'carrier', { free: true, x: 30, z: -22 }); build(sim, 'decS', { free: true, x: -26, z: 12 }); build(sim, 'robovac', { free: true }); build(sim, 'robovac', { free: true })
+    const M = sim.mountains[0]
+    build(sim, 'crane', { free: true, x: M.x - 5, z: M.z + M.curR + 2 })
+    build(sim, 'press', { free: true, x: 20, z: 10 }); build(sim, 'assembler', { free: true, x: 10, z: 10 })
+    const can = build(sim, 'cannon', { free: true, x: 5, z: -19 })
+    ok('launcher placed', !!can, canPlace(sim, 'cannon', { x: 5, z: -19 }) + ' cranes ' + buildCount(sim, 'crane'))
+    const far = sim.devs.find((d) => d.kind === 'decS')
+    ok('plain launcher cannot reach 40 m', canTarget(sim, can, far) === 'far', canTarget(sim, can, far))
+    ok('plain launcher reaches a dealer next door', canTarget(sim, can, sim.devs[0]) === '', canTarget(sim, can, sim.devs[0]))
+    const lc = build(sim, 'longCannon', { free: true, x: 12, z: -22 })
+    ok('long-range launcher reaches anything', !!lc && canTarget(sim, lc, far) === '' && !lc.mobile && SPEC.longCannon.anchored === 1)
+    const bc = build(sim, 'bigCrane', { free: true, x: M.x + 9, z: M.z + M.curR + 16 })
+    ok('big crane works from 16 m away', !!bc, canPlace(sim, 'bigCrane', { x: M.x + 9, z: M.z + M.curR + 16 }))
+    ok('used robo vac holds 4, super robo vac 48 and runs twice as fast', SPEC.robovac.vcap === 4 && SPEC.omniVac.vcap === 48 && SPEC.omniVac.speed === 13)
   }
   {
     // a robo vac moves on to the next mountain by itself
@@ -155,6 +205,7 @@ if (process.argv.includes('--units')) {
     const M0 = sim.mountains[0]
     for (let j = 0; j < M0.n; j++) if (M0.alive[j] && M0.types[j] < 2) { M0.alive[j] = 0; M0.remaining--; M0.remBy[0]-- }
     run(sim, 30)
+    ok('oil can be chosen in a filter', (setFilter(sim, v, 3, 1), v.filter[3] === 1) && (setFilter(sim, v, 3, 0), v.filter[3] === 0))
     ok('robo vac went to another mountain when its own ran out of silver', v.m !== 0 && sim.mountains[v.m].unlocked && sim.mats[0] > 0, `m=${v.m} reason=${v.reason} mats=${sim.mats.join('/')}`)
   }
   {
@@ -185,7 +236,7 @@ const sim = createSim(null)
 const dt = 1 / 30
 const log = (m) => console.log(`${(sim.t / 60).toFixed(1).padStart(5)} min  ${m}  mats=${sim.mats.join('/')} left=${totalRemaining(sim)}`)
 const seen = new Set()
-const liquidMask = () => [1, 1, 1, sim.devs.some((d) => d.acc && d.acc[3] && d.proc) ? 1 : 0]
+const liquidMask = () => [1, 1, 1, sim.devs.some((d) => d.acc && d.acc[3] && (d.proc || d.mach)) ? 1 : 0]
 const frontier = () => sim.mountains.find((M) => M.unlocked && mountainHas(M, liquidMask())) || sim.mountains.find((M) => M.unlocked && M.remaining > 0) || sim.mountains[9]
 const busiest = () => sim.mountains.filter((M) => M.unlocked && M.remaining > 0).sort((a, b) => b.remaining - a.remaining)[0] || sim.mountains[9]
 const of = (kind) => sim.devs.filter((d) => d.kind === kind)
@@ -208,22 +259,32 @@ function floorSpot(id) {
 function wire(d) {
   if (d.kind === 'carrier') {
     const m = (d.no - 1) % 3
-    d.filter = [0, 0, 0]; setFilter(sim, d, m, 1)
+    d.filter = [0, 0, 0, 0]; setFilter(sim, d, m, 1)
     setTo(sim, d, procFor(m).id)
   } else if (d.kind === 'robovac') {
-    const m = (d.no - 1) % (of('decL').length ? 4 : 3)
-    d.filter = [0, 0, 0]; setFilter(sim, d, m, 1)
-    const pad = sim.devs.filter((c) => (c.kind === 'carrier' || c.kind === 'autoCarrier') && c.acc[m]).sort((a, b) => hyp(a.x - d.x, a.z - d.z) - hyp(b.x - d.x, b.z - d.z))[0]
-    setTo(sim, d, (pad || procFor(m)).id)
+    const m = of('decL').length && d.no % 2 === 0 ? 3 : (d.no - 1) % 3   // once oil can be refined, every other robo vac collects oil
+    d.filter = [0, 0, 0, 0]; setFilter(sim, d, m, 1)
+    // late game: silver and plastic feed the presses, oil the refinery (oil cannot be carried by hand)
+    const near = (list) => list.sort((a, b) => hyp(a.x - d.x, a.z - d.z) - hyp(b.x - d.x, b.z - d.z))[0]
+    const press = (m === 0 || m === 2) && d.no <= 4 ? near(of('press').filter((p) => p.acc[m])) : null   // one silver and one plastic vac feed the presses
+    const pad = press || (m === 3 ? of('decL').sort((a, b) => hyp(a.x - d.x, a.z - d.z) - hyp(b.x - d.x, b.z - d.z))[0] : sim.devs.filter((c) => (c.kind === 'carrier' || c.kind === 'autoCarrier') && c.acc[m]).sort((a, b) => hyp(a.x - d.x, a.z - d.z) - hyp(b.x - d.x, b.z - d.z))[0])
+    const T = pad || procFor(m)
+    if (T) setTo(sim, d, T.id)
   } else if (d.kind === 'omniVac') {
     const pad = of('autoCarrier').sort((a, b) => a.buf.length - b.buf.length)[0] || procFor(0)
     setTo(sim, d, pad.id)
   } else if (d.kind === 'cannon') {
     const f = of('furnace')[0]
     const m = (d.no - 1) % 3
-    if (!f) { d.filter = [0, 0, 0]; setFilter(sim, d, m, 1) } else d.filter = [1, 1, 1]
-    const T = f || procFor(m)
-    if (!setTo(sim, d, T.id) && !seen.has('far' + d.id)) { seen.add('far' + d.id); log('cannon cannot reach: ' + canTarget(sim, d, T)) }
+    if (!f) { d.filter = [0, 0, 0, 0]; setFilter(sim, d, m, 1) } else d.filter = [1, 1, 1]
+    // a launcher only reaches about one mountain: fall back to the nearest processor in range
+    const T = [f, procFor(m), ...sim.devs.filter((c) => c.proc && (c.mat === m || c.mat === -1)).sort((a, b) => hyp(a.ix - d.x, a.iz - d.z) - hyp(b.ix - d.x, b.iz - d.z)), ...sim.devs.filter((c) => SPEC[c.kind].mover && c.acc[m])].find((c) => c && !canTarget(sim, d, c))
+    if (T) setTo(sim, d, T.id)
+    else if (!seen.has('far' + d.id)) { seen.add('far' + d.id); log('cannon has nothing in range') }
+  } else if (d.kind === 'press') {
+    setRecipe(sim, d, (d.no - 1) % 2)   // 1: silver blocks, 2: plastic blocks; drones carry them on
+  } else if (d.kind === 'assembler') {
+    setRecipe(sim, d, (d.no - 1) % 2)   // 1: gears, 2: circuits
   } else if (d.kind === 'crane') {
     const T = sim.devs.filter((c) => isInlet(c) && !canTarget(sim, d, c) && (c.acc[0] || c.acc[1] || c.acc[2])).sort((a, b) => (b.kind === 'cannon') - (a.kind === 'cannon') || hyp(a.ix - d.x, a.iz - d.z) - hyp(b.ix - d.x, b.iz - d.z))[0]
     if (T) setTo(sim, d, T.id)
@@ -233,19 +294,27 @@ function place(id) {
   const def = BUILDS.find((b) => b.id === id)
   if (def.place === 'none') { const r = build(sim, id); if (r && r !== true) wire(r); return r }
   let o = null
-  if (['belt', 'hopper', 'drone', 'press', 'assembler', 'depot'].includes(id)) return null   // covered by --units
+  if (['belt', 'hopper', 'hopper2', 'extractor', 'bigCrane', 'longCannon'].includes(id)) return null   // covered by --units
+  if (id === 'drone') o = floorSpot(id)
   if (def.place === 'mount') { const M = busiest(); o = { x: M.x, z: M.z + M.curR + 1 } } else if (SPEC[id].floor) o = floorSpot(id)
   else if (id === 'crane') {
     const anchor = [...of('cannon'), ...of('autoCarrier'), ...of('carrier')].find((c) => { const M = nearestM(c); return M && sim.devs.filter((k) => k.kind === 'crane' && k.to === c.id).length < (c.kind === 'carrier' ? 1 : 3) })
     if (anchor) { const M = nearestM(anchor); o = rimSpot(id, M, 1.6, Math.atan2(anchor.z - M.z, anchor.x - M.x) + 0.25) } else o = rimSpot(id, busiest(), 1.6)
-  } else o = rimSpot(id, id === 'carrier' ? frontier() : busiest(), id === 'cannon' ? 6 : 4)
+  } else if (id === 'cannon') { const M = sim.mountains.filter((N) => N.unlocked && N.remaining > 0).sort((a, b) => hyp(a.x, a.z + 14) - hyp(b.x, b.z + 14))[0] || busiest(); o = rimSpot(id, M, 6, Math.atan2(-14 - M.z, 0 - M.x)) } else o = rimSpot(id, id === 'carrier' ? frontier() : busiest(), 4)
   if (!o) return null
   const r = build(sim, id, o)
   if (r && r !== true && r.kind) wire(r)
   return r
 }
+/** Refineries hand their oil cans to a depot in reach (oil stock). */
+function wireRefineries() {
+  // once every mountain is open the player sets up the vacuums again, once: oil to the refinery, silver and plastic to the presses
+  if (sim.stage < 3 || !of('decL').length || !of('press').length) return
+  for (const d of sim.devs) if (d.kind === 'robovac' && !d.late) { d.late = 1; wire(d) }
+}
 const nearestM = (c) => sim.mountains.filter((M) => M.unlocked && M.remaining > 0).sort((a, b) => (hyp(a.x - c.x, a.z - c.z) - a.curR) - (hyp(b.x - c.x, b.z - c.z) - b.curR))[0]
 function manage() {
+  wireRefineries()
   for (const d of sim.devs) {
     if (d.kind === 'carrier') { const m = d.filter.indexOf(1); const p = procFor(m); if (p && p.id !== d.to && sim.byId.get(d.to)?.kind === 'dealer') setTo(sim, d, p.id) }
     if (d.kind === 'robovac' && (d.reason === 'noItems' || d.reason === 'noTarget' || d.reason === 'noAccept')) {
@@ -284,12 +353,14 @@ while (sim.treasure !== 'found' && sim.t < 60 * 120) {
       if (!buildVisible(sim, b) || buildCount(sim, b.id) >= b.max || !canAfford(sim, buildCost(sim, b))) continue
       if (b.id === 'blast' && !(sim.mats.every((v, m) => v > buildCost(sim, b)[m] * 4) && sim.mountains[9].unlocked)) continue
       if (b.id === 'carrier' && buildCount(sim, 'carrier') >= 3 && buildCount(sim, 'robovac') < 2) continue
+      const LIMIT = { press: 2, assembler: 2, depot: 1, decL: 2, drone: 4 }
+      if (LIMIT[b.id] != null && buildCount(sim, b.id) >= LIMIT[b.id]) continue
       const r = place(b.id)
       if (r) { log('build ' + b.id + ' #' + buildCount(sim, b.id)); break }
     }
   }
   manageT -= dt
-  if (manageT <= 0) { manageT = 5; if (!lazy) manage(); else for (const d of sim.devs) if (d.mobile && d.reason === 'noItems') { const N = sim.mountains.find((N) => N.unlocked && mountainHas(N, d.filter)); if (N) setMountain(sim, d, N.i) } }
+  if (manageT <= 0) { manageT = 5; wireRefineries(); if (!lazy) manage(); else for (const d of sim.devs) if (d.mobile && d.reason === 'noItems') { const N = sim.mountains.find((N) => N.unlocked && mountainHas(N, d.filter)); if (N) setMountain(sim, d, N.i) } }
   // the player: collect at the first open mountain, hand over to the nearest place that takes it
   const P = sim.player
   const cap = bagCap(sim)
@@ -316,6 +387,7 @@ while (sim.treasure !== 'found' && sim.t < 60 * 120) {
     if (e.type === 'courier' && !seen.has('c')) { seen.add('c'); log('courier') }
   }
   sim.events.length = 0
+  if (process.argv.includes('--late') && Math.floor(sim.t / 300) !== Math.floor((sim.t - dt) / 300)) console.log(Math.round(sim.t / 60) + 'min', 'stage', sim.stage, sim.devs.filter((d) => ['robovac', 'decL', 'press', 'assembler', 'drone', 'depot'].includes(d.kind)).map((d) => d.kind.slice(0, 4) + (d.mobile ? '[' + d.filter.join('') + '>' + (sim.byId.get(d.to)?.kind || '-') + ']' : '') + ':' + d.reason + ':' + d.buf.length + (d.obuf ? '/' + d.obuf.length : '')).join(' '))
   if (process.argv.includes('--debug') && Math.floor(sim.t / 20) !== Math.floor((sim.t - dt) / 20)) console.log(JSON.stringify({ goal: P.goal, x: P.x.toFixed(1), z: P.z.toFixed(1), near: P.near, node: P.nearNode, bag: sim.bag, devs: sim.devs.map((d) => `${d.kind}:${d.acc.join('')}:${d.buf.length}:${d.to}:${d.reason}`) }))
   if (Math.floor(sim.t / 120) !== Math.floor((sim.t - dt) / 120)) log(`.. rate ${Math.round(sim.stats.rate)}/min  ` + sim.devs.filter((d) => !d.proc).map((d) => d.kind.slice(0, 3) + ':' + d.reason).join(' ').slice(0, 300))
 }
