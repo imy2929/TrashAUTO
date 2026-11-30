@@ -44,7 +44,7 @@ export function createUI(text, actions) {
     if (d.proc || isHopper(d)) return ''
     if (d.kind === 'extractor') { const H = sim.byId.get(d.src); return H ? `${devName(H)} → ${t('cat_3')}` : t('st_noHopper') }
     if (d.mach) return `${recipeLabel(d)} → ${toName(sim, d)}`
-    if (d.kind === 'belt') { const F = sim.byId.get(d.from); return `${F ? devName(F) : t('name_intake')} → ${toName(sim, d)}` }
+    if (isBelt(d)) { const F = sim.byId.get(d.from); return `${F ? devName(F) : t('name_intake')} → ${toName(sim, d)}` }
     if (d.mobile || isCrane(d)) { const M = sim.mountains[d.m]; return `${M ? mountainName(M.i) : t('dev_reachNone')} → ${toName(sim, d)}` }
     return `→ ${toName(sim, d)}`
   }
@@ -153,14 +153,14 @@ export function createUI(text, actions) {
     }
     for (const d of sim.devs) {
       const warn = WARN.has(d.reason) && d.reason !== 'queueFull' && d.reason !== 'noItems'
-      const x = d.kind === 'belt' ? (d.x + d.x2) / 2 : d.x; const z = d.kind === 'belt' ? (d.z + d.z2) / 2 : d.z
+      const x = isBelt(d) ? (d.x + d.x2) / 2 : d.x; const z = isBelt(d) ? (d.z + d.z2) / 2 : d.z
       const dist = Math.hypot(P.x - x, P.z - z)
       if (!(state.dev === d || warn || (d.proc || d.mach ? dist < 60 : dist < (all ? 40 : 7)))) continue
       const l = label('d' + d.id)
       const S = SPEC[d.kind]
       const n = d.buf.length + (d.items ? d.items.length : 0)
       const key = `${d.reason}|${n}|${d.to}|${d.m}|${d.filter.join('')}|${text.locale}`
-      const h = d.proc || d.mach ? (d.kind === 'dealer' ? 3.9 : d.kind === 'furnace' ? 4.9 : d.kind === 'decL' || d.mach ? 3.9 : 3.1) : d.kind === 'bigCrane' ? 6.4 : d.kind === 'crane' ? 4.6 : d.kind === 'longCannon' || d.kind === 'hopper2' ? 3.8 : isHopper(d) || isCannon(d) || d.kind === 'extractor' ? 3.1 : d.kind === 'belt' ? 1.5 : d.mobile ? 1.5 : 0.1
+      const h = d.proc || d.mach ? (d.kind === 'dealer' ? 3.9 : d.kind === 'furnace' ? 4.9 : d.kind === 'decL' || d.mach ? 3.9 : 3.1) : d.kind === 'bigCrane' ? 6.4 : d.kind === 'crane' ? 4.6 : d.kind === 'longCannon' || d.kind === 'hopper2' ? 3.8 : isHopper(d) || isCannon(d) || d.kind === 'extractor' ? 3.1 : isBelt(d) ? 1.5 : d.mobile ? 1.5 : 0.1
       let s = world.toScreen(x, h, S.mover ? z + 2.0 : z)
       if (s && d.reason === 'clogged') {
         // keep the clog alarm on screen and below the top bar, even when the hopper is near an edge
@@ -208,8 +208,8 @@ export function createUI(text, actions) {
         const desc = b.id in DEC_MAT ? t('build_dec_d', { mat: t('mat_' + MAT_IDS[DEC_MAT[b.id]]) }) : t('build_' + b.id + '_d')
         card.append(img, h, btn, el('p', '', desc))
         if (!max) {
-          const costs = costChips(b.id === 'belt' ? beltCost(10) : buildCost(sim, b)); costs.classList.add('wide')
-          if (b.id === 'belt') costs.append(el('em', '', t('build_belt_note')))
+          const costs = costChips(isBeltId(b.id) ? beltCost(10) : buildCost(sim, b)); costs.classList.add('wide')
+          if (isBeltId(b.id)) costs.append(el('em', '', t('build_belt_note')))
           card.append(costs)
         }
         list.append(card)
@@ -219,7 +219,7 @@ export function createUI(text, actions) {
     for (const card of list.querySelectorAll('.bcard[data-id]')) {
       const b = BUILDS.find((x) => x.id === card.dataset.id)
       const max = buildCount(sim, b.id) >= b.max
-      const cost = b.id === 'belt' ? beltCost(SPEC.belt.min) : buildCost(sim, b)
+      const cost = isBeltId(b.id) ? beltCost(SPEC.belt.min) : buildCost(sim, b)
       const ok = !max && canAfford(sim, cost)
       card.classList.toggle('can', ok)
       const btn = card.querySelector('button'); if (!max) btn.disabled = !ok
@@ -227,7 +227,7 @@ export function createUI(text, actions) {
     }
   }
   function anyAffordable(sim) {
-    return BUILDS.some((b) => b.id !== 'belt' && b.id !== 'blast' && buildVisible(sim, b) && buildCount(sim, b.id) < b.max && canAfford(sim, buildCost(sim, b)))
+    return BUILDS.some((b) => !isBeltId(b.id) && b.id !== 'blast' && buildVisible(sim, b) && buildCount(sim, b.id) < b.max && canAfford(sim, buildCost(sim, b)))
   }
 
   // ---------------- shared controls
@@ -273,13 +273,13 @@ export function createUI(text, actions) {
         const rt = routeText(sim, d)
         if (rt) r.append(el('div', 'route', rt))
         const u = meter(t('manage_util'))
-        if (d.cap && d.kind !== 'belt') { const q = meter(t('manage_queue'), 'q'); r.append(q.m); dyn.push(() => setQueue(q, d)) }
+        if (d.cap && !isBelt(d)) { const q = meter(t('manage_queue'), 'q'); r.append(q.m); dyn.push(() => setQueue(q, d)) }
         r.append(u.m)
         dyn.push(() => { setSt(s, d); setBar(u, d.util) })
         return r
       }
       const groups = [
-        ['manage_movers', (d) => SPEC[d.kind].mover || d.kind === 'belt' || isCannon(d)],
+        ['manage_movers', (d) => SPEC[d.kind].mover || isBelt(d) || isCannon(d)],
         ['manage_collect', (d) => d.mobile || isCrane(d)],
         ['manage_factory', (d) => d.mach],
         ['manage_procs', (d) => d.proc || isHopper(d) || d.kind === 'extractor'],
@@ -333,7 +333,7 @@ export function createUI(text, actions) {
         const f = field(t('dev_to'), select(opts, d.to, (v) => actions.setTo(d, v)), pick)
         if (!d.to) f.classList.add('need')
       }
-      if (d.kind === 'belt') {
+      if (isBelt(d)) {
         const F = sim.byId.get(d.from); const T = sim.byId.get(d.to)
         field(t('dev_from'), el('span', 'val', F ? devName(F) : t('name_intake')))
         const f = field(t('dev_end'), el('span', 'val', T ? devName(T) : t('dev_endNone')))
@@ -350,7 +350,7 @@ export function createUI(text, actions) {
         const nodes = any ? d.acc.map((v, c) => (v ? c : -1)).filter((c) => c >= 0).map((c) => { const k = el('span', 'chip on ro', catName(c)); k.style.setProperty('--c', CAT_COLORS[c]); return k }) : [el('span', 'val bad', t('dev_acceptsNone'))]
         field(t('dev_accepts'), ...nodes)
       }
-      if (d.cap && d.kind !== 'belt') { const q = meter(t('manage_queue'), 'q'); body.append(q.m); ddyn.push(() => setQueue(q, d)) }
+      if (d.cap && !isBelt(d)) { const q = meter(t('manage_queue'), 'q'); body.append(q.m); ddyn.push(() => setQueue(q, d)) }
       const u = meter(t('manage_util')); body.append(u.m); ddyn.push(() => setBar(u, d.util))
       if (!d.fixed) {
         const rowB = el('div', 'devbtns')

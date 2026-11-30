@@ -132,7 +132,7 @@ export function buildCount(sim, id) {
 export function beltCost(len) { const c = BELT_COST.base + Math.ceil(len * BELT_COST.perM); return [c, c, c, 0, 0, 0, 0, 0] }
 /** Price of the next copy. For belts pass { len }. */
 export function buildCost(sim, def, o) {
-  if (def.id === 'belt') return beltCost(o && o.len ? o.len : SPEC.belt.min)
+  if (isBeltId(def.id)) return beltCost(o && o.len ? o.len : SPEC.belt.min)
   const k = Math.pow(def.grow || 1, buildCount(sim, def.id))
   return def.cost.map((c) => Math.round(c * k))
 }
@@ -141,7 +141,7 @@ export function canAfford(sim, cost) { return cost.every((c, m) => sim.mats[m] >
 
 // ---------------------------------------------------------------- devices
 
-export const isInlet = (d) => !d.mobile && !isCrane(d) && d.kind !== 'extractor' && !(d.kind === 'belt' && d.from)
+export const isInlet = (d) => !d.mobile && !isCrane(d) && d.kind !== 'extractor' && !(isBelt(d) && d.from)
 export const homeOf = (d) => (d.kind === 'drone' ? { x: d.x, z: d.z } : { x: d.x - 0.55, z: d.z - 0.3 })
 
 function addDev(sim, kind, x, z, o = {}) {
@@ -162,7 +162,7 @@ function addDev(sim, kind, x, z, o = {}) {
     if (kind === 'autoCarrier' || kind === 'drone') d.to = AUTO
     if (kind === 'drone') { d.v.job = null; d.v.scanT = 0 }
   }
-  if (kind === 'belt') { d.x2 = o.x2; d.z2 = o.z2; d.len = hyp(o.x2 - x, o.z2 - z); d.items = []; d.from = 0 }
+  if (isBeltId(kind)) { d.x2 = o.x2; d.z2 = o.z2; d.len = hyp(o.x2 - x, o.z2 - z); d.items = []; d.from = 0 }
   if (kind === 'cannon' || kind === 'longCannon') { d.shots = []; d.cool = 0 }
   if (kind === 'extractor') { d.src = 0; d.t = 0 }
   if (kind === 'crane' || kind === 'bigCrane') { d.m = -1; d.st = 'idle'; d.t = 0; d.hold = []; d.aim = 0; d.scanT = 0 }
@@ -185,7 +185,7 @@ export function inletAt(sim, x, z, exceptId = 0, slack = 0) {
 /** Belts are wired by where they start and end. */
 function relink(sim) {
   for (const b of sim.devs) {
-    if (b.kind !== 'belt') continue
+    if (!isBelt(b)) continue
     let from = 0; let bd = 1.2
     for (const h of sim.devs) if (isHopper(h) || h.kind === 'extractor') { const dd = hyp(h.ix - b.x, h.iz - b.z); if (dd < bd) { bd = dd; from = h.id } }
     b.from = from
@@ -197,7 +197,7 @@ function relink(sim) {
     e.src = src
   }
   for (const b of sim.devs) {
-    if (b.kind !== 'belt') continue
+    if (!isBelt(b)) continue
     let to = 0; let bd = 1e9
     for (const d of sim.devs) {
       if (d === b || !isInlet(d) || d.id === b.from) continue
@@ -232,7 +232,7 @@ function refreshAccepts(sim) {
       let a
       if (isHopper(d)) {
         a = new Array(NC).fill(0)
-        for (const b of sim.devs) if (b.kind === 'belt' && b.from === d.id) for (let c = 0; c < NC; c++) a[c] |= b.acc[c]
+        for (const b of sim.devs) if (isBelt(b) && b.from === d.id) for (let c = 0; c < NC; c++) a[c] |= b.acc[c]
         if (d.kind === 'hopper') a[3] = 1   // a plain hopper swallows oil too, but cannot pass it on: it clogs until an extractor drains it
       } else if (d.to === AUTO) { a = new Array(NC).fill(0); for (let c = 0; c < NC; c++) a[c] = (c < NM ? d.filter[c] : 1) & sink[c] } else a = pass(d, sim.byId.get(d.to))
       if (a.some((v, c) => v !== d.acc[c])) { d.acc = a; changed = true }
@@ -288,7 +288,7 @@ function segDist(px, pz, ax, az, bx, bz) {
   return hyp(px - (ax + dx * t), pz - (az + dz * t))
 }
 export function distToDev(d, x, z) {
-  if (d.kind === 'belt') return segDist(x, z, d.x, d.z, d.x2, d.z2)
+  if (isBelt(d)) return segDist(x, z, d.x, d.z, d.x2, d.z2)
   return Math.min(hyp(d.x - x, d.z - z), SPEC[d.kind].front ? hyp(d.ix - x, d.iz - z) : 1e9)
 }
 
@@ -321,7 +321,7 @@ export function canPlace(sim, id, o, self = null) {
     if (M.curR <= 0) continue
     if (hyp(M.x - x, M.z - z) < M.curR + Math.max(0.4, r * 0.6)) return 'mountain'
   }
-  if (id === 'belt') {
+  if (isBeltId(id)) {
     if (o.x2 == null) return ''
     if (!inB(o.x2, o.z2, 1.5)) return 'bounds'
     const len = hyp(o.x2 - x, o.z2 - z)
@@ -337,7 +337,7 @@ export function canPlace(sim, id, o, self = null) {
   if (S.floor && !(x > FLOOR.x0 + r * 0.6 && x < FLOOR.x1 - r * 0.6 && z > FLOOR.z0 + r * 0.6 && z + (S.front || 0) < FLOOR.z1)) return 'floor'
   for (const c of FIXED) if (hyp(c.x - x, c.z - z) < c.r + r * 0.8) return 'overlap'
   for (const d of sim.devs) {
-    if (d === self || d.fixed || d.mobile || d.kind === 'belt') continue
+    if (d === self || d.fixed || d.mobile || isBelt(d)) continue
     const rr = (SPEC[d.kind].r + r) * 0.82
     if (hyp(d.x - x, d.z - z) < rr) return 'overlap'
     if (SPEC[d.kind].front && hyp(d.ix - x, d.iz - z) < r * 0.7 + 0.8) return 'overlap'
@@ -360,7 +360,7 @@ function craneMountain(sim, x, z, mask = ALL, reach = SPEC.crane.reach) {
 /** Can device d send to T? Returns '' or the reason. */
 export function canTarget(sim, d, T) {
   if (!T || T === d || !isInlet(T)) return 'notInlet'
-  if (d.kind === 'belt' || d.proc || isHopper(d) || d.kind === 'extractor') return 'notInlet'
+  if (isBelt(d) || d.proc || isHopper(d) || d.kind === 'extractor') return 'notInlet'
   const dist = hyp(T.ix - d.x, T.iz - d.z)
   if (isCrane(d) && dist > SPEC[d.kind].reach) return 'far'
   if (d.mach && dist > SPEC[d.kind].reach) return 'far'
@@ -378,7 +378,7 @@ export function build(sim, id, o = {}) {
   if (def.place === 'none' && SPEC[id]) { o = { ...o, x: P.x + 1.2, z: P.z + 0.6 } } else if (def.place !== 'none') {
     if (o.x == null || canPlace(sim, id, o)) return null
   }
-  const cost = buildCost(sim, def, id === 'belt' ? { len: hyp(o.x2 - o.x, o.z2 - o.z) } : null)
+  const cost = buildCost(sim, def, isBeltId(id) ? { len: hyp(o.x2 - o.x, o.z2 - o.z) } : null)
   if (!o.free) {
     if (!canAfford(sim, cost)) return null
     cost.forEach((c, m) => { sim.mats[m] -= c })
@@ -423,7 +423,7 @@ export function removeDev(sim, d) {
 /** Moves a device (free, except that a belt pays or gets back the difference in length). */
 export function moveDev(sim, d, o) {
   if (!d || d.fixed || d.mobile || SPEC[d.kind].anchored || canPlace(sim, d.kind, o, d)) return false
-  if (d.kind === 'belt') {
+  if (isBelt(d)) {
     const cost = beltCost(hyp(o.x2 - o.x, o.z2 - o.z))
     const diff = cost.map((c, m) => c - d.paid[m])
     if (!diff.every((c, m) => sim.mats[m] >= c)) return false
@@ -442,7 +442,7 @@ export function moveDev(sim, d, o) {
   }
   if (isCrane(d)) { for (const t of d.hold) spill(sim, t, d.x, d.z); d.hold.length = 0; d.st = 'idle'; d.m = -1; d.aim = 0 }
   // a destination that is now out of reach is dropped; devices that pointed here are checked too
-  for (const e of sim.devs) { if (e.to > 0 && e.kind !== 'belt' && (e === d || e.to === d.id)) { const T = sim.byId.get(e.to); if (canTarget(sim, e, T)) e.to = 0 } }
+  for (const e of sim.devs) { if (e.to > 0 && !isBelt(e) && (e === d || e.to === d.id)) { const T = sim.byId.get(e.to); if (canTarget(sim, e, T)) e.to = 0 } }
   sim.dirty = true
   emit(sim, { type: 'move', ref: d })
   return true
@@ -864,7 +864,7 @@ function stepExtractor(sim, d, dt) {
     if (k >= 0) { const t = takeAt(H, k); push(d, t); d.t = S.rate; moved = true; emit(sim, { type: 'extract', node: d, from: H, item: t }) }
   }
   d.util += ((moved || (H && d.t > 0 && d.buf.length < S.cap) ? 1 : 0) - d.util) * Math.min(1, dt / 12)
-  const out = sim.devs.some((b) => b.kind === 'belt' && b.from === d.id) || sim.devs.some((e) => e.kind === 'drone')
+  const out = sim.devs.some((b) => isBelt(b) && b.from === d.id) || sim.devs.some((e) => e.kind === 'drone')
   d.reason = !H ? 'noHopper' : d.buf.length >= S.cap ? (out ? 'queueFull' : 'noTarget') : H.cnt[3] ? 'working' : 'idle'
 }
 
@@ -1324,7 +1324,7 @@ export function step(sim, input, dt) {
     else if (d.mach) stepMach(sim, d, dt)
     else if (d.kind === 'drone') stepDrone(sim, d, dt)
     else if (d.v) stepCarrier(sim, d, dt)
-    else if (d.kind === 'belt') stepBelt(sim, d, dt)
+    else if (isBelt(d)) stepBelt(sim, d, dt)
     else if (isCannon(d)) stepCannon(sim, d, dt)
     else if (isCrane(d)) stepCrane(sim, d, dt)
     else if (d.mobile) stepVac(sim, d, dt)
@@ -1373,7 +1373,7 @@ export function toSave(sim) {
     if (d.shots) for (const s of d.shots) credit(s.type)
     if (d.fixed) { devs.push(0); continue }
     const o = { k: d.kind, x: r1(d.x), z: r1(d.z), n: d.no, f: d.filter[0] | (d.filter[1] << 1) | (d.filter[2] << 2) | (d.filter[3] << 3), p: d.paid, to: d.to === AUTO ? -1 : d.to > 0 && index.has(d.to) ? index.get(d.to) + 1 : 0 }
-    if (d.kind === 'belt') { o.x = d.x; o.z = d.z; o.x2 = d.x2; o.z2 = d.z2 }
+    if (isBelt(d)) { o.x = d.x; o.z = d.z; o.x2 = d.x2; o.z2 = d.z2 }
     if (d.mobile) o.m = d.m
     if (d.mach) o.r = d.recipe
     devs.push(o)
@@ -1416,7 +1416,7 @@ function applySave(sim, s) {
     if (!o || !d) return
     if (d.kind === 'drone') d.to = AUTO
     else if (o.to === -1 && d.kind === 'autoCarrier') d.to = AUTO
-    else if (o.to > 0 && made[o.to - 1] && d.kind !== 'belt') d.to = made[o.to - 1].id
+    else if (o.to > 0 && made[o.to - 1] && !isBelt(d)) d.to = made[o.to - 1].id
   })
   s.ms.forEach((ms, i) => {
     const M = sim.mountains[i]

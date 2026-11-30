@@ -46,7 +46,7 @@ const ui = createUI(text, {
   setMountain: (d, m) => { setMountain(sim, d, m); audio.sfx('click', 1) },
   setRecipe: (d, r) => { setRecipe(sim, d, r); audio.sfx('click', 1) },
   pickTarget: (d) => startTarget(d),
-  move: (d) => { ui.showDevice(null); selected = null; world.cam.focus = null; tool = { type: 'place', id: d.kind, def: { place: d.kind === 'belt' ? 'line' : 'spot' }, step: 0, move: d }; ptr.live = false },
+  move: (d) => { ui.showDevice(null); selected = null; world.cam.focus = null; tool = { type: 'place', id: d.kind, def: { place: isBelt(d) ? 'line' : 'spot' }, step: 0, move: d }; ptr.live = false },
   remove: (d) => { const name = ui.devName(d); if (removeDev(sim, d)) { ui.toast('toast_removed', { name }); select(null) } },
   promptKey: () => {
     if (sim.phase === 'found' && nearButton(sim)) return { key: 'boom_prompt' }
@@ -68,7 +68,7 @@ function nearDevice() {
 function select(d, focus) {
   selected = d || null
   ui.showDevice(selected)
-  world.cam.focus = d && focus ? { x: d.kind === 'belt' ? (d.x + d.x2) / 2 : d.x, z: d.kind === 'belt' ? (d.z + d.z2) / 2 : d.z } : null
+  world.cam.focus = d && focus ? { x: isBelt(d) ? (d.x + d.x2) / 2 : d.x, z: isBelt(d) ? (d.z + d.z2) / 2 : d.z } : null
   if (d) audio.sfx('click', 1)
 }
 function endTool() { tool = null; world.setGhost(null); ui.setTool(null, sim) }
@@ -107,8 +107,8 @@ function evalPlace() {
   let why = canPlace(sim, T.id, o, T.move)
   const len = o.x2 != null ? Math.hypot(o.x2 - o.x, o.z2 - o.z) : 0
   let cost = null
-  if (!T.move) cost = T.id === 'belt' ? beltCost(Math.max(SPEC.belt.min, len)) : buildCost(sim, T.def)
-  else if (T.id === 'belt' && o.x2 != null) cost = beltCost(len).map((c, m) => Math.max(0, c - T.move.paid[m]))
+  if (!T.move) cost = isBeltId(T.id) ? beltCost(Math.max(SPEC.belt.min, len)) : buildCost(sim, T.def)
+  else if (isBeltId(T.id) && o.x2 != null) cost = beltCost(len).map((c, m) => Math.max(0, c - T.move.paid[m]))
   if (!why && cost && !canAfford(sim, cost)) why = 'cost'
   return { o, why, cost, len }
 }
@@ -170,9 +170,9 @@ function pickDevice(cx, cy) {
     const g = world.groundAt(cx, cy, h)
     if (!g) continue
     for (const d of sim.devs) {
-      const flatThing = d.kind === 'belt' || SPEC[d.kind].mover || d.mobile
+      const flatThing = isBelt(d) || SPEC[d.kind].mover || d.mobile
       if (h > 0 && flatThing) continue
-      const r = d.kind === 'belt' ? 0.8 : d.mobile ? 1.3 : Math.max(1.2, (SPEC[d.kind].r || 1.2) * 0.75)
+      const r = isBelt(d) ? 0.8 : d.mobile ? 1.3 : Math.max(1.2, (SPEC[d.kind].r || 1.2) * 0.75)
       let dist = distToDev(d, g.x, g.z)
       if (d.v) dist = Math.min(dist, Math.hypot(d.v.x - g.x, d.v.z - g.z))
       if (dist < r && dist + h * 0.2 < bd) { bd = dist + h * 0.2; best = d }

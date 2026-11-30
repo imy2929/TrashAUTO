@@ -620,7 +620,7 @@ export async function createWorld(canvas, onProgress) {
       v.body = d.kind === 'autoCarrier' ? tintClone('carrier', '#ffd98a', '#5a3a00') : models[MODEL_OF[d.kind]].pivot.clone(true)
       v.base = d.kind === 'autoCarrier' ? 1.22 : 1
       v.dir = d.v.dir; v.g.add(v.body)
-    } else if (d.kind === 'belt') {
+    } else if (isBelt(d)) {
       const b = makeBelt(d); v.body = b.g; v.tex = b.tex; v.funnel = b.funnel; v.g.add(b.g)
     } else if (S.mobile) {
       v.body = d.kind === 'omniVac' ? tintClone('robovac', '#ffd98a', '#5a3a00') : models.robovac.pivot.clone(true)
@@ -631,7 +631,7 @@ export async function createWorld(canvas, onProgress) {
       v.body = V ? tintClone(MODEL_OF[d.kind], V.tint, V.em) : models[MODEL_OF[d.kind]].pivot.clone(true); v.body.position.set(d.x, 0, d.z); v.g.add(v.body)
       v.base = V ? V.scale : 1
     }
-    if (d.zone && !S.mover && d.kind !== 'belt') {
+    if (d.zone && !S.mover && !isBelt(d)) {
       v.zone = zoneRing(d.zone, matColor(d)); v.zone.position.set(d.ix, 0.035, d.iz); v.g.add(v.zone)
     }
     scene.add(v.g)
@@ -683,7 +683,7 @@ export async function createWorld(canvas, onProgress) {
     if (!g) return
     const col = g.ok ? '#6dffb0' : '#ff6b6b'
     ghostMat.color.set(col); ghostLine.material.color.set(col)
-    if (g.id === 'belt') {
+    if (isBeltId(g.id)) {
       ghostDots[0].visible = true; ghostDots[0].position.set(g.x, 0.07, g.z); ghostDots[0].material.color.set(col)
       if (g.x2 != null) {
         const L = Math.hypot(g.x2 - g.x, g.z2 - g.z)
@@ -1100,7 +1100,7 @@ export async function createWorld(canvas, onProgress) {
         }
         if (showLink && d.to > 0) { const T = sim.byId.get(d.to); if (T) link(d.x, d.z, T.ix, T.iz, matColor(d)) }
         if (S.fly && c.job && (showLink || opts.links === 'all')) { const A = sim.byId.get(c.job.src); const T = sim.byId.get(c.job.dst); if (c.state === 'toSrc' && A) link(c.x, c.z, A.x, A.z, '#7ddc8a', 0.4); if (T && c.state !== 'idle') link(c.state === 'toSrc' && A ? A.x : c.x, c.state === 'toSrc' && A ? A.z : c.z, T.ix, T.iz, '#7ddc8a', 0.4) }
-      } else if (d.kind === 'belt') {
+      } else if (isBelt(d)) {
         v.body.scale.set(1, pop, 1)
         if (d.moving) v.tex.offset.x -= dt * SPEC.belt.speed * sim.boost / 1.1
         v.funnel.visible = !d.from
@@ -1169,7 +1169,7 @@ export async function createWorld(canvas, onProgress) {
     const sel = opts.selected
     if (sel && sim.byId.has(sel.id)) {
       const r = (SPEC[sel.kind].r || 1.2) + 0.6
-      selRing.visible = sel.kind !== 'belt'
+      selRing.visible = !isBelt(sel)
       selRing.position.set(sel.x, 0.06, sel.z); selRing.scale.setScalar(r * (1 + 0.05 * Math.sin(time * 6))); selRing.rotation.z -= dt * 1.2
       reachRing.visible = isCrane(sel) || !!sel.mach || sel.kind === 'cannon'
       if (reachRing.visible) { reachRing.position.set(sel.x, 0.05, sel.z); reachRing.scale.setScalar(SPEC[sel.kind].reach || SPEC[sel.kind].max) }
