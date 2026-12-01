@@ -24,11 +24,69 @@
   open mountain within 14 m and blows 30 items away (`throwMolotov`, a small blast without materials).
 - Robo vacs move on to the nearest open mountain by themselves when theirs runs out of what they collect.
 - Throughput targets (owner, 2026-11-30), measured with one device over about 20 m: crane about 184 items/min; a launcher fed by a
-  crane must keep up (volleys: `batch` 4, long-range 6, every 0.6 s); one drone about twice a crane (vcap 24, speed 20, `load` 0.025 s
-  per item, about 384/min). Belts run at a quarter of the old speed (0.875 m/s, about 1.2 items/s).
+  crane must keep up (volleys: `batch` 4, long-range 6, every 0.6 s); one drone about twice a crane (vcap 24, `load` 0.025 s per item;
+  speed was 20 m/s, now 40 m/s after the GitHub import). Plain belts run at 0.875 m/s (about 70 items/min); the high-speed belt about 700.
 - A clogged hopper shows a big pulsing red sign "油でつまった！油抽出機で吸い出そう！" (`.label.alarm`, kept inside the screen) and
   a one-time toast when it clogs.
 - Prefer more kinds of devices and visible spectacle (belts, cranes, flying junk, blasts) over menus and numbers.
+
+## Changes made outside Palcade (imported from GitHub `imy2929/TrashAUTO` main, 2026-11-30)
+The owner develops this game in two places. Commits a62fdf7, 313b88c, 84d0af4 and c01c1af were written elsewhere and
+imported as they are. When GitHub is ahead of the project, import it and record what changed here.
+- High-speed belt `belt2`: basic materials only (`BELT2_COST`), opens after the first advanced hopper. Speed 8.75 m/s, about 700 items/min,
+  10x the plain belt and the fastest transport. Use `isBelt` / `isBeltId` from data.js for kind checks.
+- Drones now need circuits and open with the assembler (stage 3); speed 40 m/s (twice the earlier 20) and they pick the farthest job first.
+- Automatic routing: the auto carrier goes to the nearest valid consumer; drones take the farthest pickup/delivery first (the disposer last);
+  psychokinesis and super robo vacs on "auto" deliver in the order press / refinery -> decomposer / furnace -> hopper -> dealer (`importantTier`).
+- Loops (`sim.loop`, chosen on the title after clearing: `btn-loop2` / `btn-loop3`, highest cleared loop in save key `clearedLoop`):
+  mountains hold 10^(loop-1) times the items (`actualMult`) and the display shows 100^(loop-1) (`displayMult`).
+  Loop 2+ shortens the story to 3 pages.
+- Loop 2+: the mysterious old man's shop (`MYSTIC_POS`) unlocks psychokinesis (呪力). Processing junk drops 想い (about 10%) and 愛 (about 0.1%,
+  pity at 1200, +5 per cleared mountain). [N] opens the upgrade panel (`PSI.upgrades`: duration, power, range up to unlimited, infinite speed,
+  curse-infusion of machines, overdrive, auto-psychokinesis, Explosion, tank). Holding the action button near a mountain pulls junk by
+  psychokinesis (energy gauge, recharges; about twice a crane at level 0). Infused machines get 4x efficiency, cranes / launchers 1.5x reach,
+  drones / hoppers 2x capacity (`infuseCostOf`).
+- Loop 3+: AI robot companion (`AI_BOT_POS`, talk to wake it), part-time workers in five shops (silver, copper, plastic, curse, AI stall),
+  [C] opens the allies panel. Workers last 45 s per shift and may be promoted up to Lv 10; Lv 3+ can be robo-ized with robo-medals (made at the
+  AI stall) to live forever without promotion. 愛 can be given to raise promotion chances. All tuning is in `MERCHANT`.
+  Curse-shop workers at Lv 6+ find blueprints (hyper crane: reach 34 m, 48 per grab; hyper launcher: unlimited range, 16 every 0.35 s;
+  Explosion magic [X], 3200 items, 12 s cooldown; autonomous heavy tank, up to 3) and research points (`RESEARCH`: +2 build cap,
+  +15% performance, +8% range, +15% psychokinesis per level, up to Lv 15).
+- Title cheat code (owner request, 2026-11-30): ↑↓↑↓←→ A B on the title screen shows the loop 2 / loop 3 start buttons and a
+  `#cheat-banner` (`cheatKey` in main.js). It is never saved; clearing a loop still records `clearedLoop` as before.
+- Loop 2 / 3 openings (owner, 2026-11-30): loop 2 = sister's pendant -> 100x junk -> the mysterious old man; loop 3 = sister's yellow
+  hair tie -> about 100 million pieces -> "Bzzzt... gagaga" a strange piece of junk is moving (the AI robot). Pictures are crops of the loop 1
+  art (`assets/story_l2_1.jpg`, `story_l2_3.jpg`, `story_l3_1.jpg`, `story_l3_3.jpg`; image credits were 0) picked in `showIntro` per loop.
+- Workers (owner, 2026-11-30): Lv 1 hire costs 3 of each basic material (was 30). Every non-robo worker shows a shift-time gauge above the
+  head (green -> amber -> red, `makeWorkerBar` in world.js; owner 2026-12-01: white rim, dark track, vivid `WBAR_COL`
+  #2ee66b / #ffb300 / #ff2d3d, `toneMapped: false` and no fog so it reads on the asphalt and in golden-hour light) and on its chip in the allies panel. Curse-shop workers pop up what each cycle
+  made above their heads (`aiGen` event `made` list -> `ui.popMade`); AI-stall workers show a medal ringed by a gauge that fills until the
+  next medal (`.label.medalring`). Robo-medals are also in the stock list at the top left from loop 3 on (`.medalchip`).
+- Worker balance (owner, 2026-11-30): promotion chance at shift end by worker level `MERCHANT.promoteByLv` = Lv 1 30%, -3% per level,
+  Lv 9 3% (plus the AI stall's education bonus and 愛, under the Lv 7-9 ceilings). Robo-ization costs 100 medals at any level.
+  Stall (dealer) processing speed doubles per shop level (`rateMult` 8, 16, ... 4096 x the base 37.5/min): one Lv 1 worker hauls about
+  300/min, a Lv 10 worker about 4,700/min, so the stall stays ahead of its crew (measured with a one-worker sim).
+- Worker numbers (owner, 2026-12-01): the shared hiring cap starts at 20 and still reaches 140 when all five shops are Lv 10
+  (`baseGlobalCap` 20 + about 2.67 per shop level-up). Haul workers, measured from mountain 1 to the silver stall (13 m):
+  Lv 1 about 100 items/min, Lv 2 140, Lv 3 200, Lv 4 250, Lv 5 320, Lv 6 400, Lv 7 560, Lv 8 775, Lv 9 1080, Lv 10 1500
+  (owner's anchors, 2026-12-01: Lv 1 100 / Lv 3 200 / Lv 6 400 / Lv 10 1500; for comparison hand 24 bag 168, crane 184, big crane ~360)
+  (`workerBatch` / `workerGrab` / `workerSpeed`).
+- Shopkeeper building (owner, 2026-12-01): when a shopkeeper builds (`runCopperSkill`) or moves (`runSilverSkill`) a crane, it always gets
+  a partner to drop into (`ensureCranePartner`): an existing carrier / auto carrier / drone pad / launcher in reach, or a new drone pad,
+  launcher or carrier built beside it (launchers and carriers must be wireable). If no partner is possible the new crane is removed again
+  (full refund). Never let shopkeepers leave a crane without a destination.
+- Load spreading (owner, 2026-12-01): every automatic destination choice prefers the target the fewest other devices already send to
+  (`feederCounts` in sim.js; belts do not count): `autoWireDevice` sorts by tier, then that count, then distance; `cranePartner` by count,
+  then distance; `ensureCranePartner` uses an existing partner only when nobody feeds it yet, else builds a new one, and shares only as a
+  last resort. The player's own wiring is never changed.
+- AI robot growth (owner, 2026-12-01): every robo-medal made at the AI stall (workers and the Lv 4+ shopkeeper) adds 1% to the AI robot's
+  carrying capacity, move speed and pick / hand-over speed (`MERCHANT.aiBotPerMedal`, `aiBotBoost`). It counts medals earned
+  (`sim.medalsEarned`, save key `me`), so spending medals on robo-ization does not weaken it. Its label shows "🏅 +N%".
+- Factory floor growth (owner, 2026-12-01): each research level widens the floor 2 m east and 2 m west (`RESEARCH.floorStep`,
+  `floorRect(sim)` in sim.js for placement, `setFloor` in world.js rebuilds the floor mesh): 60 m -> 120 m wide at research Lv 15.
+- 愛 is used up by a promotion (owner, 2026-12-01): `promoteWorker` resets `loveBoost` to 0, so the next chance is the new level's base rate.
+- Save format is now `v: 5` (adds `loop` and the loop 2/3 state). `tools/simtest.mjs --units` has 150 checks.
+- Audio: synthesized jingles (`synth`, e.g. the item-get flourish) go through the SFX bus.
 
 ## Art direction
 - Style line: chunky toy-diorama low poly, hand-painted flat colours with soft gradients, rounded bevels, warm golden-hour rim light, miniature junkyard
@@ -98,7 +156,7 @@
   `layout(M)` lays the remaining ones out again when the pile has shrunk by more than about 1.4%.
 - Reservations for items on their way are per category (`incC`, `reserve` / `unreserve` in sim.js). Never go back to one shared
   counter: it let one input block the others and stopped circuits (three inputs) from being made.
-- Save format `v: 4` (8 stock slots, upgrades bt2 / pk2, devices with positions, filters, recipes and destinations by index). Older saves are ignored.
+- Save format `v: 5` (8 stock slots, upgrades bt2 / pk2, loop and loop-2/3 state, devices with positions, filters, recipes and destinations by index). Older saves are ignored.
 - The oil extractor and the disposal plant have no models of their own (generation credits were 0): tinted press / furnace (`VARIANT` in world.js);
   big crane, long-range launcher and advanced hopper are tinted, scaled copies too.
 - Overlays: `#confirm` (start over?) must stay above `#title` (z-index 30) and the pause menu; it has z-index 45.

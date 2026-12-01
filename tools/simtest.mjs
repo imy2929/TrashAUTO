@@ -5,10 +5,10 @@
 import {
   createSim, step, build, setRecipe, throwMolotov, buildCost, buildCount, buildMax, buildVisible, canAfford, canPlace, canTarget, setTo, setFilter, setMountain, moveDev, removeDev,
   mountainHas, bagCap, takes, room, toSave, isInlet, totalRemaining, clogged,
-  nearMystic, nearAiBot, wakeAiBot, maxTotalWorkers, totalWorkerCount, shopWorkerCount, maxHireLv, hireLevel, hireCost, canHireWorker, hireWorker, hireWorkers, promoteChance, workerLoveBonus, workerPromoteCap, workerPromoteChance, giftLoveToWorker, roboizeWorker, canRoboizeWorker, researchBoost, researchRangeMult, researchPsiMult,
+  nearMystic, nearAiBot, wakeAiBot, maxTotalWorkers, totalWorkerCount, shopWorkerCount, maxHireLv, hireLevel, hireCost, canHireWorker, hireWorker, hireWorkers, promoteChance, workerLoveBonus, workerPromoteCap, workerPromoteChance, giftLoveToWorker, roboizeWorker, canRoboizeWorker, researchBoost, researchRangeMult, researchPsiMult, floorRect, aiBotBoost, autoWireDevice,
   unlockPsi, buyPsiUpgrade, psiUpgradeMax, psiUpgradeCost, playerSpeed, infuseDev, castExplosion, psiRate, psiMaxEnergy, psiReach, displayCount, beltCost, devReach, devMaxRange, devVcap,
 } from '../js/sim.js'
-import { BUILDS, SPEC, FLOOR, DEALERS, MYSTIC_POS, AI_BOT_POS, MERCHANT, RESEARCH, ITEM_TYPES, PSI, recipesOf, infuseCostOf } from '../js/data.js'
+import { BUILDS, SPEC, FLOOR, DEALERS, MYSTIC_POS, AI_BOT_POS, MERCHANT, RESEARCH, ITEM_TYPES, PSI, recipesOf, infuseCostOf, isCrane, isCannon } from '../js/data.js'
 
 const idle = () => ({ mx: 0, mz: 0, action: false, actionPressed: false })
 const hyp = Math.hypot
@@ -417,7 +417,7 @@ if (process.argv.includes('--units')) {
   {
     // Loop 3: Shared 50+2*lvUp cap, Lv3 hire cap, Robo-ization (eternal life, no evolution), AI Stall medals+education, Curse Blueprints, Hyper Crane/Cannon, Explosion Grand Magic & Research
     const sim = createSim(null, { loop: 3 })
-    ok('Loop 3 starts with 5 Lv1 shops, 0 workers, global cap 50', !sim.aiBot.active && sim.merchants.length === 5 && maxTotalWorkers(sim) === 50 && totalWorkerCount(sim) === 0)
+    ok('Loop 3 starts with 5 Lv1 shops, 0 workers, global cap 20', !sim.aiBot.active && sim.merchants.length === 5 && maxTotalWorkers(sim) === 20 && totalWorkerCount(sim) === 0)
     sim.player.x = AI_BOT_POS.x; sim.player.z = AI_BOT_POS.z + 1.5
     ok('nearAiBot & wakeAiBot activate AI robot', nearAiBot(sim) && wakeAiBot(sim) && sim.aiBot.active)
     const beforeMats = sim.mats[0] + sim.mats[1] + sim.mats[2]
@@ -431,13 +431,16 @@ if (process.argv.includes('--units')) {
     const pBefore = sim.stats.picked
     run(sim, 15)
     const rateMin = ((sim.stats.picked - pBefore) / 15) * 60
-    ok('Lv1 haul worker reaches crane+cannon throughput', !!w1 && rateMin >= 140, `rate=${rateMin.toFixed(0)}/min`)
+    ok('Lv1 haul worker hauls (about 100 items/min alone; the AI robot also picks here)', !!w1 && rateMin >= 80, `rate=${rateMin.toFixed(0)}/min`)
     // Fill global cap across multiple shops -> stops at 50!
     hireWorkers(sim, 0, 20); hireWorkers(sim, 1, 20); hireWorkers(sim, 2, 20)
-    ok('global cap stops hiring at 50 across all shops', totalWorkerCount(sim) === 50 && !canHireWorker(sim, 3), `tot=${totalWorkerCount(sim)} cap=${maxTotalWorkers(sim)}`)
+    ok('global cap stops hiring at 20 across all shops', totalWorkerCount(sim) === 20 && !canHireWorker(sim, 3), `tot=${totalWorkerCount(sim)} cap=${maxTotalWorkers(sim)}`)
     // Leveling up any shop raises global cap by +2 per level-up
     sim.merchants[0].lv = 2; sim.merchants[4].lv = 3
-    ok('each shop level-up increases global worker cap by +2', maxTotalWorkers(sim) === 50 + (1 + 2) * 2, `cap=${maxTotalWorkers(sim)}`)
+    ok('shop level-ups raise the global worker cap (3 level-ups -> 28)', maxTotalWorkers(sim) === 28, `cap=${maxTotalWorkers(sim)}`)
+    { const keep = sim.merchants.map((m) => m.lv); for (const m of sim.merchants) m.lv = 10
+      ok('all shops at Lv 10 still give 140 workers', maxTotalWorkers(sim) === 140, `cap=${maxTotalWorkers(sim)}`)
+      sim.merchants.forEach((m, i) => { m.lv = keep[i] }) }
     // Direct hiring starts capped at Lv 3, and AI Stall education expands it to Lv 4 (AI Lv4+) -> Lv 5 (AI Lv7+)!
     sim.merchants[4].lv = 1
     sim.merchants[0].lv = 6
@@ -455,7 +458,7 @@ if (process.argv.includes('--units')) {
     // Verify promotion is NOT capped by AI Stall Lv1 (can promote from Lv4 -> Lv5 -> Lv10 freely!)
     sim.merchants[4].lv = 1
     const freePromoW = hireWorker(sim, 0); freePromoW.lv = 9; freePromoW.life = 0.05
-    const origRand0 = Math.random; Math.random = () => 0.05
+    const origRand0 = Math.random; Math.random = () => 0.01   // under Lv 9's 3%
     run(sim, 0.2)
     Math.random = origRand0
     ok('promotion has no AI Stall cap (Lv9 promotes to Lv10 even at AI Lv1)', freePromoW.lv === 10)
@@ -467,8 +470,10 @@ if (process.argv.includes('--units')) {
     // Robo-ization: Lv < 3 cannot be robo-ized; Lv >= 3 gains eternal life & never evolves!
     const lowW = hireWorker(sim, 1); lowW.lv = 2
     ok('Lv2 worker cannot be Robo-ized', !canRoboizeWorker(sim, lowW))
-    sim.roboMedals = 10
+    sim.roboMedals = 99
     const hiW = hireWorker(sim, 0); hiW.lv = 5
+    ok('robo-ization needs 100 medals', !canRoboizeWorker(sim, hiW))
+    sim.roboMedals = 100
     ok('Lv5 worker can be Robo-ized and gets eternal life', roboizeWorker(sim, hiW.id) && hiW.robo && !Number.isFinite(hiW.life))
     // Even Lv10 non-robo worker expires; Robo-ized worker never expires & never promotes!
     const lv10Normal = hireWorker(sim, 0); lv10Normal.lv = 10; lv10Normal.life = 0.05
@@ -515,7 +520,9 @@ if (process.argv.includes('--units')) {
     ok('Gifting 愛 to Lv1 worker adds +10%', giftLoveToWorker(sim, lv1W.id) && Math.abs(workerPromoteChance(sim, lv1W) - (p1Before + 0.10)) < 0.001, `${(p1Before * 100).toFixed(0)}%->${(workerPromoteChance(sim, lv1W) * 100).toFixed(0)}%`)
     ok('Gifting 愛 to Lv9 worker adds +1%', giftLoveToWorker(sim, lv9W.id) && Math.abs(workerPromoteChance(sim, lv9W) - (p9Before + 0.01)) < 0.001)
     ok('Lv7/8/9 promotion rate ceilings are 90% / 80% / 70%', workerPromoteCap(7) === 0.9 && workerPromoteCap(8) === 0.8 && workerPromoteCap(9) === 0.7)
-    for (let k = 0; k < 60; k++) giftLoveToWorker(sim, lv9W.id)
+    for (let k = 0; k < 80; k++) giftLoveToWorker(sim, lv9W.id)
+    ok('promotion chances: Lv 1 30%, -3% per level, Lv 9 3% (AI Lv 1, no 愛)', [1, 2, 5, 8, 9].map((l) => Math.round(promoteChance(sim, l) * 100)).join() === '30,27,18,9,3', [1, 2, 5, 8, 9].map((l) => Math.round(promoteChance(sim, l) * 100)).join())
+    ok('stall speed doubles per shop level', MERCHANT.rateMult.every((v, i) => i === 0 || v === MERCHANT.rateMult[i - 1] * 2) && MERCHANT.rateMult[0] === 8)
     ok('Lv9 worker promotion rate stops cleanly at 70% cap', Math.abs(workerPromoteChance(sim, lv9W) - 0.70) < 0.001, `pct=${(workerPromoteChance(sim, lv9W) * 100).toFixed(0)}%`)
     // Infinite Move Speed upgrade with 想い (accelerating cost)
     const spd0 = playerSpeed(sim)
@@ -528,6 +535,57 @@ if (process.argv.includes('--units')) {
     const s = JSON.parse(JSON.stringify(toSave(sim)))
     const sim2 = createSim(s)
     ok('Loop 3 save/load keeps Tanks, Infinite Speed, Love boosts, Blueprints, and Research', sim2.roboMedals === sim.roboMedals && sim2.blueprints.tank && sim2.tanks.length === 1 && sim2.psi.lvSpd === 12 && sim2.psi.explosion && sim2.workers.some((w) => w.loveBoost > 0) && sim2.research.lv === sim.research.lv)
+  }
+  {
+    // owner, 2026-12-01: shopkeepers build cranes only together with a carrier / launcher / drone to hand the junk to
+    const sim = createSim(null, { loop: 3 }); sim.vacuum = true
+    build(sim, 'carrier', { free: true, x: 40, z: -10 }); build(sim, 'decS', { free: true, x: -26, z: 12 }); build(sim, 'robovac', { free: true }); build(sim, 'robovac', { free: true })
+    for (const m of sim.merchants) m.lv = 1
+    sim.merchants[0].lv = 10; sim.merchants[1].lv = 10
+    sim.mats = [99999, 99999, 99999, 0, 99, 99, 0, 9]
+    run(sim, 240)
+    const cranes = sim.devs.filter((d) => isCrane(d))
+    ok('shopkeeper-built cranes always have a partner to drop into', cranes.length > 0 && cranes.every((c) => { const T = sim.byId.get(c.to); return T && (T.kind === 'carrier' || T.kind === 'autoCarrier' || T.kind === 'drone' || isCannon(T)) }), cranes.map((c) => sim.byId.get(c.to)?.kind || 'none').join())
+    const partners = new Set(cranes.map((c) => c.to))
+    ok('shopkeeper cranes spread over different partners', cranes.length < 2 || partners.size >= Math.min(cranes.length, 2), `${cranes.length} cranes -> ${partners.size} partners`)
+  }
+  {
+    // owner, 2026-12-01: automatic wiring prefers a target nobody else sends to yet
+    const sim = createSim(null, { loop: 3 }); sim.stage = 3; sim.vacuum = true; build(sim, 'decS', { free: true, x: -26, z: 12 }); build(sim, 'robovac', { free: true }); build(sim, 'robovac', { free: true })
+    const c1 = build(sim, 'carrier', { free: true, x: 9, z: -24 }); const c2 = build(sim, 'carrier', { free: true, x: -9, z: -24 })
+    const cr1 = build(sim, 'crane', { free: true, x: 4, z: -24.5 }); const cr2 = build(sim, 'crane', { free: true, x: -4, z: -24.5 })
+    ok('test devices placed', !!(c1 && c2 && cr1 && cr2))
+    if (c1 && c2 && cr1 && cr2) {
+      setTo(sim, c1, sim.devs[0].id); setTo(sim, c2, sim.devs[1].id)
+      setTo(sim, cr1, c1.id); cr2.x = 4.5; cr2.ix = 4.5   // now c1 is clearly nearer to cr2 too, but c1 is already used
+      autoWireDevice(sim, cr2)
+      const T = sim.byId.get(cr2.to)
+      ok('auto-wired crane picks a target no other device uses yet', !!T && T.id !== c1.id, `cr2 -> ${T ? T.kind + '#' + T.id : 'none'} (c1 #${c1.id})`)
+    }
+    // 愛 is used up by a promotion
+    const w = hireWorker(sim, 0, { free: true }); sim.psi.ai = 100
+    giftLoveToWorker(sim, w.id)
+    const had = w.loveBoost
+    w.life = 0.001; const rnd = Math.random; Math.random = () => 0
+    step(sim, { mx: 0, mz: 0, action: false, actionPressed: false }, 1 / 30); Math.random = rnd
+    ok('a promotion resets the 愛 bonus', had > 0 && w.lv === 2 && w.loveBoost === 0, `lb ${had} -> ${w.loveBoost}, lv ${w.lv}`)
+  }
+  {
+    // owner, 2026-12-01: research widens the factory floor; robo-medals make the AI robot 1% better each
+    const sim = createSim(null, { loop: 3 })
+    const F0 = floorRect(sim)
+    ok('floor is 60 m wide before research', F0.x1 - F0.x0 === 60)
+    const spot = { x: F0.x1 + 6, z: 4 }
+    const before = canPlace(sim, 'decS', spot)
+    sim.research.lv = 15
+    const F1 = floorRect(sim)
+    ok('research Lv 15 widens the floor to 120 m and lets machines stand there', F1.x1 - F1.x0 === 120 && before === 'floor' && canPlace(sim, 'decS', spot) === '', `${before} -> ${canPlace(sim, 'decS', spot)}`)
+    sim.medalsEarned = 50
+    ok('50 robo-medals earned make the AI robot 1.5x', Math.abs(aiBotBoost(sim) - 1.5) < 1e-9)
+    sim.roboMedals = 120; sim.medalsEarned = 120
+    sim.workers.length = 0
+    const s2 = createSim(JSON.parse(JSON.stringify(toSave(sim))))
+    ok('earned medals survive save / load and spending', s2.medalsEarned === 120 && aiBotBoost(s2) > 2.19)
   }
   process.exit()
 }

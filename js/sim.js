@@ -383,7 +383,8 @@ export function canPlace(sim, id, o, self = null) {
     for (const c of fixedOf(sim)) if (!c.soft && segDist(c.x, c.z, x, z, o.x2, o.z2) < c.r * 0.55) return 'overlap'
     return ''
   }
-  if (S.floor && !(x > FLOOR.x0 + r * 0.6 && x < FLOOR.x1 - r * 0.6 && z > FLOOR.z0 + r * 0.6 && z + (S.front || 0) < FLOOR.z1)) return 'floor'
+  const F = floorRect(sim)
+  if (S.floor && !(x > F.x0 + r * 0.6 && x < F.x1 - r * 0.6 && z > F.z0 + r * 0.6 && z + (S.front || 0) < F.z1)) return 'floor'
   for (const c of fixedOf(sim)) if (hyp(c.x - x, c.z - z) < c.r + r * 0.8) return 'overlap'
   for (const d of sim.devs) {
     if (d === self || d.fixed || d.mobile || isBelt(d)) continue
@@ -431,6 +432,11 @@ export function buildMax(sim, def) {
   if (!def) return 0
   if (def.max <= 1 || def.max >= 90 || def.id === 'turbo') return def.max
   return def.max + (sim.research ? sim.research.lv * RESEARCH.capStep : 0)
+}
+/** The factory floor, wider with every research level (owner, 2026-12-01: more devices need more room). */
+export const floorRect = (sim) => {
+  const g = sim && sim.research ? Math.min(RESEARCH.maxLv, sim.research.lv) * RESEARCH.floorStep : 0
+  return { x0: FLOOR.x0 - g, x1: FLOOR.x1 + g, z0: FLOOR.z0, z1: FLOOR.z1 }
 }
 export const researchBoost = (sim) => (sim.research ? 1 + sim.research.lv * RESEARCH.perfStep : 1)
 
@@ -1685,7 +1691,7 @@ export function maxTotalWorkers(sim) {
   if (!sim.merchants) return MERCHANT.baseGlobalCap
   let ups = 0
   for (const m of sim.merchants) ups += Math.max(0, m.lv - 1)
-  return MERCHANT.baseGlobalCap + ups * MERCHANT.capPerLevelUp
+  return MERCHANT.baseGlobalCap + Math.round(ups * MERCHANT.capPerLevelUp)
 }
 export function totalWorkerCount(sim) { return sim.workers ? sim.workers.length : 0 }
 export function shopWorkerCount(sim, idx) {
@@ -1695,8 +1701,10 @@ export function shopWorkerCount(sim, idx) {
   return n
 }
 export function aiEduLv(sim) { return sim.merchants && sim.merchants[4] ? sim.merchants[4].lv : 1 }
-export function promoteChance(sim) {
-  return Math.min(0.85, MERCHANT.basePromoteChance + (aiEduLv(sim) - 1) * MERCHANT.aiEduPromoteStep)
+/** Promotion chance for a worker of level lv before 愛: the level's base rate plus the AI stall's education bonus. */
+export function promoteChance(sim, lv = 1) {
+  const base = MERCHANT.promoteByLv[Math.min(MERCHANT.promoteByLv.length - 1, Math.max(0, (lv | 0) - 1))]
+  return Math.min(0.85, base + (aiEduLv(sim) - 1) * MERCHANT.aiEduPromoteStep)
 }
 export function workerLoveBonus(lv) {
   const i = Math.min(MERCHANT.loveBoostByLv.length - 1, Math.max(0, (lv | 0) - 1))
@@ -1709,7 +1717,7 @@ export function workerPromoteCap(lv) {
 }
 export function workerPromoteChance(sim, w) {
   if (!w || w.robo || w.lv >= MERCHANT.maxLv) return 0
-  return Math.min(workerPromoteCap(w.lv), promoteChance(sim) + (w.loveBoost || 0))
+  return Math.min(workerPromoteCap(w.lv), promoteChance(sim, w.lv) + (w.loveBoost || 0))
 }
 export function canGiftLove(sim, w) {
   if (sim.loop < 3 || !w || w.robo || w.lv >= MERCHANT.maxLv) return false
@@ -1722,7 +1730,7 @@ export function giftLoveToWorker(sim, workerId) {
   if (!canGiftLove(sim, w)) return false
   sim.psi.ai -= 1
   const cap = workerPromoteCap(w.lv)
-  const base = promoteChance(sim)
+  const base = promoteChance(sim, w.lv)
   const add = workerLoveBonus(w.lv)
   w.loveBoost = Math.min(Math.max(0, cap - base), (w.loveBoost || 0) + add)
   emit(sim, { type: 'workerLove', w, shop: w.shop, lv: w.lv, pct: Math.round(workerPromoteChance(sim, w) * 100), x: w.x, z: w.z })
@@ -1819,6 +1827,7 @@ export function hireWorkers(sim, idx, count = 5) {
 function promoteWorker(sim, w) {
   if (w.robo || w.lv >= MERCHANT.maxLv) return false
   w.lv = Math.min(MERCHANT.maxLv, w.lv + 1)
+  w.loveBoost = 0   // owner, 2026-12-01: 愛 given before is used up by the promotion; the next chance starts from the new level's rate
   w.life = MERCHANT.shiftDur
   w.maxLife = MERCHANT.shiftDur
   sim.stats.promoted = (sim.stats.promoted || 0) + 1
@@ -1860,13 +1869,17 @@ function addResearch(sim, pts) {
   }
 }
 
+/** AI robot multiplier: +1% per robo-medal earned (spent medals still count). */
+export const aiBotBoost = (sim) => 1 + MERCHANT.aiBotPerMedal * (sim.medalsEarned || 0)
 function stepAiBot(sim, dt) {
   const A = sim.aiBot
   if (sim.loop < 3 || !A || !A.active) return
-  const speed = playerSpeed(sim)
-  const cap = bagCap(sim)
-  const pickInterval = sim.vacuum ? 1 / PLAYER.vacRate : PLAYER.handHold
-  const giveInterval = sim.vacuum ? 0.07 : 0.14
+  // owner, 2026-12-01: every robo-medal ever made at the AI stall makes the AI robot 1% better at carrying, moving and handling
+  const b = aiBotBoost(sim)
+  const speed = playerSpeed(sim) * b
+  const cap = Math.round(bagCap(sim) * b)
+  const pickInterval = (sim.vacuum ? 1 / PLAYER.vacRate : PLAYER.handHold) / b
+  const giveInterval = (sim.vacuum ? 0.07 : 0.14) / b
   const pmask = [1, 1, 1, 0]
   A.actT -= dt
   A.moving = false
@@ -1942,26 +1955,83 @@ function findRimSpot(sim, id, M, extra) {
   return null
 }
 function findFloorSpot(sim, id) {
-  for (let z = FLOOR.z0 + 3; z < FLOOR.z1 - 4; z += 6) {
-    for (let x = FLOOR.x0 + 4; x < FLOOR.x1 - 3; x += 6) {
+  const F = floorRect(sim)
+  for (let z = F.z0 + 3; z < F.z1 - 4; z += 6) {
+    for (let x = F.x0 + 4; x < F.x1 - 3; x += 6) {
       if (!canPlace(sim, id, { x, z })) return { x, z }
     }
   }
   return null
 }
-function autoWireDevice(sim, d) {
+export function autoWireDevice(sim, d) {
   if (d.kind === 'drone' || d.proc || isHopper(d) || isBelt(d) || d.kind === 'extractor') return false
   if (d.kind === 'autoCarrier' || d.kind === 'omniVac') return setTo(sim, d, AUTO)
   const cands = sim.devs.filter((T) => isInlet(T) && !canTarget(sim, d, T))
   if (!cands.length) return false
   if (d.mach) {
     const outCat = ITEM_TYPES[recipesOf(d.kind)[d.recipe].out].mat
-    const T = cands.find((c) => c.acc[outCat])
+    const fed = feederCounts(sim, d)
+    const T = cands.filter((c) => c.acc[outCat]).sort((a, b) => (fed.get(a.id) || 0) - (fed.get(b.id) || 0))[0]
     return T ? setTo(sim, d, T.id) : false
   }
-  cands.sort((a, b) => importantTier(a) - importantTier(b) || hyp(a.ix - d.x, a.iz - d.z) - hyp(b.ix - d.x, b.iz - d.z))
+  // owner, 2026-12-01: spread the load. Within a tier, prefer the target fewest other devices already send to, then the nearest.
+  const fed = feederCounts(sim, d)
+  cands.sort((a, b) => importantTier(a) - importantTier(b) || (fed.get(a.id) || 0) - (fed.get(b.id) || 0) || hyp(a.ix - d.x, a.iz - d.z) - hyp(b.ix - d.x, b.iz - d.z))
   const T = cands.find((c) => c.acc[0] || c.acc[1] || c.acc[2] || c.acc[3]) || cands[0]
   return T ? setTo(sim, d, T.id) : false
+}
+
+/** Where a crane can drop what it grabs: a carrier / auto carrier / drone pad or a launcher within its reach. */
+const isCranePartner = (T) => T.kind === 'carrier' || T.kind === 'autoCarrier' || T.kind === 'drone' || isCannon(T)
+function cranePartner(sim, crane) {
+  // least-used partner first (owner, 2026-12-01: cranes must not all pile onto the same carrier), then the nearest
+  const fed = feederCounts(sim, crane)
+  return sim.devs.filter((T) => isCranePartner(T) && !canTarget(sim, crane, T) && (T.kind === 'drone' || T.to))
+    .sort((a, b) => (fed.get(a.id) || 0) - (fed.get(b.id) || 0) || hyp(a.ix - crane.x, a.iz - crane.z) - hyp(b.ix - crane.x, b.iz - crane.z))[0] || null
+}
+/** How many devices (other than `self`) already send to each device id. Belts are wired by position, so they do not count. */
+function feederCounts(sim, self) {
+  const m = new Map()
+  for (const e of sim.devs) if (e !== self && e.to > 0 && !isBelt(e)) m.set(e.to, (m.get(e.to) || 0) + 1)
+  return m
+}
+/**
+ * Gives a crane somewhere to drop its junk: an existing partner in reach, or a new drone pad / launcher / carrier built beside it
+ * (owner, 2026-12-01: shopkeepers must never leave a crane without a destination). Returns the partner or null.
+ */
+function ensureCranePartner(sim, crane) {
+  const shared = cranePartner(sim, crane)
+  // a free partner is used as it is; a partner already fed by another device is only the fallback when nothing new can be built
+  let P = shared && !feederCounts(sim, crane).get(shared.id) ? shared : null
+  if (!P) {
+    const reach = devReach(crane, sim)
+    for (const id of ['drone', 'cannon', 'carrier']) {
+      const def = BUILDS.find((b) => b.id === id)
+      if (!def || !buildVisible(sim, def) || buildCount(sim, id) >= buildMax(sim, def) || !canAfford(sim, buildCost(sim, def))) continue
+      // try spots between the crane and the yard (south, +z), close enough for the crane to reach
+      let o = null
+      for (const r of [4.5, 6.5, 8.5]) {
+        if (r > reach - 1) break
+        for (let k = 0; k < 9 && !o; k++) {
+          const a = (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.35
+          const c = { x: crane.x + Math.sin(a) * r, z: crane.z + Math.cos(a) * r }
+          if (!canPlace(sim, id, c)) o = c
+        }
+        if (o) break
+      }
+      if (!o) continue
+      const r = build(sim, id, o)
+      if (!r || r === true) continue
+      if (id !== 'drone' && !autoWireDevice(sim, r)) { removeDev(sim, r); continue }   // a launcher / carrier that cannot deliver anywhere is no use
+      if (canTarget(sim, crane, r)) { removeDev(sim, r); continue }
+      P = r
+      break
+    }
+  }
+  if (!P) P = shared
+  if (!P) return null
+  setTo(sim, crane, P.id)
+  return P
 }
 
 function runSilverSkill(sim, lv) {
@@ -1978,7 +2048,7 @@ function runSilverSkill(sim, lv) {
     for (const d of sim.devs) {
       if (isCrane(d) && (d.reason === 'noReach' || d.reason === 'noItems')) {
         const o = findRimSpot(sim, d.kind, activeM, 2.0)
-        if (o && moveDev(sim, d, o)) { autoWireDevice(sim, d); emit(sim, { type: 'merchantSkill', idx: 0, x: d.x, z: d.z }); return }
+        if (o && moveDev(sim, d, o)) { if (!ensureCranePartner(sim, d)) autoWireDevice(sim, d); emit(sim, { type: 'merchantSkill', idx: 0, x: d.x, z: d.z }); return }
       }
     }
   }
@@ -2020,7 +2090,10 @@ function runCopperSkill(sim) {
     if (!o) continue
     const r = build(sim, id, o)
     if (r && r !== true) {
-      autoWireDevice(sim, r)
+      if (isCrane(r)) {
+        // a crane always comes with a carrier / launcher / drone to hand its junk to; without one, take it back (full refund)
+        if (!ensureCranePartner(sim, r)) { removeDev(sim, r); continue }
+      } else autoWireDevice(sim, r)
       emit(sim, { type: 'merchantSkill', idx: 1, x: r.x, z: r.z })
       return
     }
@@ -2090,28 +2163,33 @@ function stepWorkers(sim, dt) {
           const amt = Math.max(2, Math.round(MERCHANT.curseMatAmt[li] / 3))
           sim.mats[0] += amt; sim.mats[1] += amt; sim.mats[2] += amt
           let rare = ''
-          if (Math.random() < MERCHANT.curseOmoiChance[li]) sim.psi.omoi += MERCHANT.curseOmoiAmt[li]
+          const made = [{ k: 'mats', n: amt }]   // what this cycle made, shown above the worker's head
+          if (Math.random() < MERCHANT.curseOmoiChance[li]) { sim.psi.omoi += MERCHANT.curseOmoiAmt[li]; made.push({ k: 'omoi', n: MERCHANT.curseOmoiAmt[li] }) }
           if (w.lv >= 2 && Math.random() < MERCHANT.curseGoodsChance[li]) {
             const gSlot = 4 + Math.floor(Math.random() * 3)   // gear(4), circuit(5), molotov(6)
             sim.mats[gSlot] += w.lv >= 7 ? 2 : 1
             sim.stats.goods++
             rare = 'good'
+            made.push({ k: 'good' + gSlot, n: w.lv >= 7 ? 2 : 1 })
           }
           if (w.lv >= 4 && Math.random() < MERCHANT.curseCoreChance[li]) {
             sim.mats[7] += 1   // core(7)
             sim.stats.goods++
             rare = 'core'
+            made.push({ k: 'good7', n: 1 })
           }
           if (w.lv >= 4 && Math.random() < MERCHANT.curseLoveChance[li]) {
             sim.psi.ai += 1
             emit(sim, { type: 'psiDrop', kind: 'ai', x: w.x, z: w.z })
             rare = 'ai'
+            made.push({ k: 'ai', n: 1 })
           }
           if (w.lv >= 6 && Math.random() < MERCHANT.curseBpChance[li]) {
             discoverBlueprint(sim, w.x, w.z)
             rare = 'bp'
+            made.push({ k: 'bp', n: 1 })
           }
-          emit(sim, { type: 'aiGen', x: w.x, z: w.z, lv: w.lv, rare })
+          emit(sim, { type: 'aiGen', x: w.x, z: w.z, lv: w.lv, rare, made, worker: w.id })
         }
         if (w.lv >= 6) addResearch(sim, MERCHANT.aiResearchRate[li] * dt)
       }
@@ -2129,7 +2207,8 @@ function stepWorkers(sim, dt) {
         if (w.actT <= 0) {
           w.actT = MERCHANT.aiMedalInterval[li]
           sim.roboMedals += w.lv >= 8 ? 2 : 1
-          emit(sim, { type: 'aiGen', x: w.x, z: w.z, lv: w.lv, rare: 'medal' })
+          sim.medalsEarned = (sim.medalsEarned || 0) + (w.lv >= 8 ? 2 : 1)
+          emit(sim, { type: 'aiGen', x: w.x, z: w.z, lv: w.lv, rare: 'medal', made: [{ k: 'medal', n: w.lv >= 8 ? 2 : 1 }], worker: w.id })
         }
         if (w.lv >= 6) addResearch(sim, MERCHANT.aiResearchRate[li] * 0.4 * dt)
       }
@@ -2288,6 +2367,7 @@ function stepMerchants(sim, dt) {
       if (M.skillT <= 0) {
         M.skillT = Math.max(3, 12 - M.lv)
         sim.roboMedals++
+        sim.medalsEarned = (sim.medalsEarned || 0) + 1
         emit(sim, { type: 'aiGen', x: M.hx, z: M.hz, lv: M.lv, rare: 'medal' })
       }
       continue
@@ -2358,6 +2438,7 @@ export function createSim(save, opts = {}) {
     tanks: [],
     nextTankId: 1,
     roboMedals: 0,
+    medalsEarned: 0,
     blueprints: { hyperCrane: false, hyperCannon: false, explosion: false, tank: false, psiBook: false },
     research: { lv: 0, prog: 0, need: RESEARCH.costFor(0) },
     player: { x: SPAWN.x, z: SPAWN.z, dir: Math.PI, moving: false, sucking: false, pickT: 0, giveT: 0, near: -1, nearNode: 0 },
@@ -2464,6 +2545,7 @@ export function toSave(sim) {
     wk: sim.workers && sim.workers.length ? sim.workers.map((w) => ({ s: w.shop, l: w.lv, t: w.robo ? -1 : r1(w.life), sl: w.slot, rb: w.robo ? 1 : 0, lb: w.loveBoost ? Math.round(w.loveBoost * 100) : 0 })) : undefined,
     tk: sim.tanks ? sim.tanks.length : 0,
     rm: sim.roboMedals || 0,
+    me: sim.medalsEarned || 0,
     bp: sim.blueprints ? { ...sim.blueprints } : undefined,
     rs: sim.research ? { l: sim.research.lv, p: r1(sim.research.prog) } : undefined,
     devs,
@@ -2518,6 +2600,7 @@ function applySave(sim, s) {
     })
   }
   sim.roboMedals = Math.max(0, s.rm | 0)
+  sim.medalsEarned = Math.max(sim.roboMedals, s.me | 0)   // saves from before 2026-12-01 count the medals on hand
   if (s.bp && sim.blueprints) Object.assign(sim.blueprints, { hyperCrane: !!s.bp.hyperCrane, hyperCannon: !!s.bp.hyperCannon, explosion: !!s.bp.explosion, tank: !!s.bp.tank, psiBook: !!s.bp.psiBook })
   if (Array.isArray(s.wk)) {
     for (const o of s.wk) {

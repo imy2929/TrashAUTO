@@ -1,6 +1,6 @@
 // HUD, build menu, device card, manage panel, world labels and overlays. DOM only; text always comes from the dictionary.
 import { ITEM_TYPES, MAT_IDS, MAT_COLORS, CAT_COLORS, GOOD_ICONS, BUILDS, SPEC, AUTO, NM, NS, MYSTIC_POS, AI_STALL_POS, PSI, MERCHANT, RESEARCH, devColor, recipesOf, isCrane, isCannon, isHopper, isBelt, isBeltId, infuseCostOf } from './data.js'
-import { bagCap, buildCost, buildCount, buildMax, buildVisible, canAfford, canTarget, isInlet, mountainEmpty, totalRemaining, beltCost, displayCount, psiMaxEnergy, psiReach, psiRate, psiLevel, psiUpgradeCost, psiUpgradeVisible, psiUpgradeMax, canAffordPsi, maxTotalWorkers, totalWorkerCount, shopWorkerCount, maxHireLv, hireLevel, hireCost, canHireWorker, promoteChance, workerLoveBonus, workerPromoteChance, canGiftLove, roboCost, canRoboizeWorker } from './sim.js'
+import { aiBotBoost, bagCap, buildCost, buildCount, buildMax, buildVisible, canAfford, canTarget, isInlet, mountainEmpty, totalRemaining, beltCost, displayCount, psiMaxEnergy, psiReach, psiRate, psiLevel, psiUpgradeCost, psiUpgradeVisible, psiUpgradeMax, canAffordPsi, maxTotalWorkers, totalWorkerCount, shopWorkerCount, maxHireLv, hireLevel, hireCost, canHireWorker, promoteChance, workerLoveBonus, workerPromoteChance, canGiftLove, roboCost, canRoboizeWorker } from './sim.js'
 
 const $ = (s) => document.querySelector(s)
 const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e }
@@ -65,6 +65,7 @@ export function createUI(text, actions) {
     $('#btn-continue').textContent = t('continue')
     state.sig = ''; state.bsig = ''; state.psig = ''; state.asig = ''; state.dsig = ''; state.goal = ''; state.prompt = '\u0000'; state.tool = '\u0000'; state.bagKey = ''
     for (const l of labels.values()) l.key = ''
+    medalEl.title = t('medal_title')
     matEls.forEach((c, m) => { c.title = m < 3 ? t('mat_' + MAT_IDS[m]) : m === 3 ? t('mat_oil') : catName(m) })
     if (state.intro) showIntro(state.intro.i, state.intro.n, state.intro.loop)
     if (state.awake != null) showAwake(state.awake.i, state.awake.kind)
@@ -90,6 +91,19 @@ export function createUI(text, actions) {
     gainsRoot.append(g); state.gains++
     setTimeout(() => { g.remove(); state.gains-- }, 950)
   }
+  // What a curse-shop / AI-stall worker just made: a short row of icons that floats up above the worker's head
+  const MADE_ICON = { mats: '🧱', omoi: '💭', good4: GOOD_ICONS[0], good5: GOOD_ICONS[1], good6: GOOD_ICONS[2], good7: GOOD_ICONS[3], ai: '♥', bp: '📜', medal: '🏅' }
+  function popMade(made, pos) {
+    if (!pos || state.gains > 24 || !actions.toScreen) return
+    const s = actions.toScreen(pos.x, pos.y, pos.z)
+    if (!s) return
+    const g = el('div', 'made')
+    for (const m of made) { const c = el('span', 'mk ' + m.k); c.append(el('i', '', MADE_ICON[m.k] || '★'), document.createTextNode('+' + m.n)); g.append(c) }
+    g.style.transform = `translate(${Math.round(s.x)}px, ${Math.round(s.y)}px)`
+    gainsRoot.append(g); state.gains++
+    setTimeout(() => { g.remove(); state.gains-- }, 1500)
+  }
+  const medalEl = (() => { const c = el('div', 'mat extra medalchip hidden'); c.append(el('i', 'gicon', '🏅'), el('b', '', '0')); $('#mats').append(c); return c })()
   function lack(cost, sim) { cost.forEach((c, m) => { if (sim.mats[m] < c) { matEls[m].classList.remove('lack'); void matEls[m].offsetWidth; matEls[m].classList.add('lack') } }) }
   function costChips(cost, sim) {
     const costs = el('div', 'costs')
@@ -183,9 +197,11 @@ export function createUI(text, actions) {
       const A = sim.aiBot
       const l = label('aibot', 'ai')
       const s = world.toScreen(A.x, 2.7, A.z)
-      const cap = bagCap(sim)
-      place(l, s, `${A.active ? 1 : 0}|${A.cargo.length}|${cap}|${text.locale}`, (e) => {
-        setLines(e, t('ai_name'), A.active ? t('ai_sub1', { n: A.cargo.length, cap }) : t('ai_sub0'))
+      const b = aiBotBoost(sim)
+      const cap = Math.round(bagCap(sim) * b)
+      const pct = Math.round((b - 1) * 100)
+      place(l, s, `${A.active ? 1 : 0}|${A.cargo.length}|${cap}|${pct}|${text.locale}`, (e) => {
+        setLines(e, t('ai_name'), A.active ? t(pct > 0 ? 'ai_sub2' : 'ai_sub1', { n: A.cargo.length, cap, pct }) : t('ai_sub0'))
       })
     }
     for (const d of sim.devs) {
@@ -216,6 +232,15 @@ export function createUI(text, actions) {
         else if (d.mach) setLines(e, nm, warn ? t('st_' + d.reason) : routeText(sim, d), n ? String(n) : '')
         else setLines(e, nm, warn ? t('st_' + d.reason) : routeText(sim, d), n ? String(n) : '')
       })
+    }
+    // AI-stall workers: a medal above the head, ringed by a gauge that fills up until the next medal
+    if (sim.workers) for (const w of sim.workers) {
+      if (w.shop !== 4) continue
+      const l = label('wm' + w.id, 'medalring')
+      const s = world.toScreen(w.x, 3.15, w.z)
+      place(l, s, 'm', (e) => { e.textContent = ''; e.append(el('i', '', '🏅')) })
+      const iv = MERCHANT.aiMedalInterval[Math.max(0, Math.min(9, w.lv - 1))]
+      l.e.style.setProperty('--p', Math.max(0, Math.min(1, 1 - w.actT / iv)).toFixed(3))
     }
     for (const [id, l] of labels) if (!l.seen) { l.e.remove(); labels.delete(id) }
   }
@@ -382,7 +407,11 @@ export function createUI(text, actions) {
         : i === 3 ? t('worker_stat_curse', { n, lv: mr.lv, rank })
         : t('worker_stat_ai', { n, lv: mr.lv, rank })
       card.append(h, btns, el('div', 'astat', stat), el('p', '', t('merchant_m' + i + '_d')))
-      if (wMinLife[i] >= 0) card.append(el('div', 'amilestone', t('worker_shift_left', { s: wMinLife[i], pct: pPct })))
+      if (wMinLife[i] >= 0) {
+        // the worker whose shift ends first, with its own level's promotion chance
+        const nw = (sim.workers || []).filter((w) => w.shop === i && !w.robo && Number.isFinite(w.life)).sort((a, b) => a.life - b.life)[0]
+        card.append(el('div', 'amilestone', t('worker_shift_left', { s: wMinLife[i], pct: Math.round(workerPromoteChance(sim, nw) * 100) })))
+      }
       // Roster of active workers at this shop: gift Love (Lv 1..9) to raise promotion %, or Robo-ize (Lv 3+) for eternal life!
       const elig = (sim.workers || []).filter((w) => w.shop === i).sort((a, b) => (b.robo ? 1 : 0) - (a.robo ? 1 : 0) || b.lv - a.lv)
       if (elig.length) {
@@ -394,6 +423,9 @@ export function createUI(text, actions) {
           } else {
             const wPct = Math.round(workerPromoteChance(sim, w) * 100)
             ch.append(document.createTextNode(`Lv${w.lv}(${Math.ceil(w.life)}s)${w.lv < 10 ? ` ${wPct}%` : ''}`))
+            // shift time left as a small gauge
+            const g = el('i', 'wtime'); const fr = Math.max(0, Math.min(1, w.life / (w.maxLife || 45)))
+            g.style.setProperty('--f', fr.toFixed(3)); g.classList.toggle('low', fr < 0.25); ch.append(g)
             if (w.lv < 10) {
               const addPct = Math.round(workerLoveBonus(w.lv) * 100)
               const lb = el('button', 'lovebtn', t('love_btn', { p: addPct }))
@@ -700,7 +732,11 @@ export function createUI(text, actions) {
         if (state.lastMats[m] !== v) { state.lastMats[m] = v; matEls[m].querySelector('b').textContent = String(v) }
         if (m >= 3) matEls[m].classList.toggle('hidden', m === 3 || !(sim.stage >= 3 || v > 0))   // oil is never stocked
       })
-      document.body.classList.toggle('has-goods', sim.stage >= 3 || sim.mats.slice(3).some((v) => v > 0))
+      document.body.classList.toggle('has-goods', sim.stage >= 3 || sim.loop >= 3 || sim.mats.slice(3).some((v) => v > 0))   // loop 3 shows the medal chip on the second row
+      // robo-medals sit in the stock list from loop 3 on
+      medalEl.classList.toggle('hidden', !(sim.loop >= 3))
+      const mv = sim.roboMedals || 0
+      if (state.lastMedals !== mv) { state.lastMedals = mv; medalEl.querySelector('b').textContent = String(mv); medalEl.classList.remove('bump'); void medalEl.offsetWidth; medalEl.classList.add('bump') }
       const gk = goalKey(sim)
       if (gk !== state.goal) { state.goal = gk; $('#goal-text').textContent = t(gk); const g = $('#goal'); g.classList.remove('pop'); void g.offsetWidth; g.classList.add('pop') }
       const cap = bagCap(sim)
@@ -826,7 +862,8 @@ export function createUI(text, actions) {
     show('#intro', i != null)
     if (i == null) return
     const art = $('#intro-art')
-    const pic = loop >= 2 ? [1, 3, 4][i % 3] : i + 1
+    // loop 2: the sister (pendant) -> the mega mountain -> the mysterious old man; loop 3: the sister (hair tie) -> the mountain -> a strange robot
+    const pic = loop >= 3 ? ['_l3_1', '3', '_l3_3'][i % 3] : loop === 2 ? ['_l2_1', '3', '_l2_3'][i % 3] : String(i + 1)
     if (art.dataset.i !== `${loop}-${i}`) { art.dataset.i = `${loop}-${i}`; art.style.backgroundImage = `url(assets/story${pic}.jpg)`; art.classList.remove('in'); void art.offsetWidth; art.classList.add('in') }
     const prefix = loop >= 3 ? 'intro3_' : loop === 2 ? 'intro2_' : 'intro_'
     const p = $('#intro-text'); p.textContent = t(prefix + (i + 1)); p.classList.remove('in'); void p.offsetWidth; p.classList.add('in')
@@ -897,7 +934,7 @@ export function createUI(text, actions) {
   }
 
   return {
-    renderText, toast, gain, lack, update, openPanel, closePanels, setBuildTab, show, setLoading, titleReady, showTreasure, showAwake, showPromoBanner, creditLine, showResult,
+    renderText, toast, gain, popMade, lack, update, openPanel, closePanels, setBuildTab, show, setLoading, titleReady, showTreasure, showAwake, showPromoBanner, creditLine, showResult,
     showDevice, setTool, showIntro, caption, devName, mountainName, buildName,
     get panelOpen() { return state.build || state.manage || !!state.dev },
     get device() { return state.dev },

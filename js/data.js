@@ -230,17 +230,23 @@ export const MERCHANT = {
   maxLv: 10,
   baseHireLv: 3,
   maxHireLvCap: 5,
-  baseGlobalCap: 50,
-  capPerLevelUp: 2,
+  baseGlobalCap: 20,          // owner, 2026-12-01: 20 workers at first ...
+  capPerLevelUp: 120 / 45,    // ... and still 140 when all five shops reach Lv 10 (20 + 45 level-ups x 2.67)
   shiftDur: 45,              // seconds per shift for all non-robo workers (even Lv 10!)
-  basePromoteChance: 0.30,   // base 30% chance to promote on shift end
+  basePromoteChance: 0.30,   // Lv 1 chance (see promoteByLv)
+  // owner, 2026-11-30: promotion chance at shift end by worker level: Lv 1 30%, -3% per level, Lv 9 3%
+  promoteByLv: [0.30, 0.27, 0.24, 0.21, 0.18, 0.15, 0.12, 0.09, 0.03],
   aiEduPromoteStep: 0.04,    // +4% promotion chance per AI Stall Lv above 1 (up to 66% at AI Lv 10)
   caps: [12, 30, 60, 100, 150, 220, 320, 460, 650, 1000],
-  rateMult: [1, 2.2, 4, 7, 12, 20, 34, 55, 85, 130],
+  // stall processing speed by shop level, doubling each level so the stall keeps up with its workers (Lv 1 = one Lv 1 worker, about 300/min)
+  rateMult: [8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096],
   // Haul worker (shops 0..2) stats by worker level (1..10): Lv 1 ≈ crane+cannon (~200 items/min)
-  workerBatch: [12, 18, 26, 38, 55, 80, 115, 165, 230, 320],
-  workerGrab: [16, 24, 36, 52, 75, 110, 155, 220, 300, 420],
-  workerSpeed: [15, 18, 21, 24, 27, 30, 34, 38, 42, 48],
+  // owner, 2026-12-01 (measured, mountain 1 -> silver stall, 13 m): Lv 1 about 100/min, Lv 3 about 200, Lv 6 about 400,
+  // Lv 10 about 1500 (in between: Lv 2 140, Lv 4 250, Lv 5 320, Lv 7 560, Lv 8 775, Lv 9 1080)
+  aiBotPerMedal: 0.01,   // owner, 2026-12-01: +1% AI robot carry / move / handling speed per robo-medal earned
+  workerBatch: [9, 13, 20, 25, 31, 37, 62, 102, 154, 195],
+  workerGrab: [5, 6, 7, 8, 10, 12, 14, 18, 24, 33],
+  workerSpeed: [6, 6.6, 7.2, 7.8, 8.4, 9, 9.8, 10.6, 11.6, 12.6],
   // Passive shopkeeper production from Lv 4+ (shopkeeper stays at stall)
   shopGenRate: [0, 0, 0, 4, 9, 18, 35, 65, 115, 200],
   // Shop 3 (Curse Merchant) worker production: Lv 1 lots of basic mats, Lv 2+ composite/circuits, Lv 4+ cores/ai, Lv 6+ blueprints & research!
@@ -257,7 +263,7 @@ export const MERCHANT = {
   aiMedalInterval: [14, 11, 8.5, 6.5, 5.0, 3.8, 2.9, 2.2, 1.6, 1.1],
   // Hire cost for direct hire (Lv 1..3 initially, expandable to Lv 4..5 via AI Stall education!)
   hireCosts: [
-    { mat: 30, omoi: 0 },   // Lv 1 派遣バイト
+    { mat: 3, omoi: 0 },    // Lv 1 派遣バイト (owner: a tenth of the old 30)
     { mat: 65, omoi: 0 },   // Lv 2 ベテラン派遣
     { mat: 120, omoi: 0 },  // Lv 3 リーダー
     { mat: 220, omoi: 0 },  // Lv 4 主任（AI教育 Lv4+で雇用解放）
@@ -268,7 +274,7 @@ export const MERCHANT = {
   // Promotion rate ceiling per worker Lv 1..9 (Lv1..6: 100%, Lv7: 90%, Lv8: 80%, Lv9: 70%)
   promoteCapByLv: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.90, 0.80, 0.70],
   // Robo-ization cost (available for any worker Lv >= 3): eternal life, stops further evolution
-  roboCost: (lv) => ({ medals: Math.max(1, (lv | 0) - 2), mat: (lv | 0) * 40 }),
+  roboCost: (lv) => ({ medals: 100, mat: (lv | 0) * 40 }),   // owner: 100 medals for every robo-ization
 }
 
 export const RESEARCH = {
@@ -277,5 +283,6 @@ export const RESEARCH = {
   perfStep: 0.15,  // +15% global machine speed/performance per research level
   rangeStep: 0.08, // +8% crane & cannon range per research level
   psiStep: 0.15,   // +15% psychokinesis output & energy/regen per research level
+  floorStep: 2,    // owner, 2026-12-01: the factory floor grows 2 m east and 2 m west per research level (60 m -> 120 m wide at Lv 15)
   costFor: (lv) => Math.round(30 * Math.pow(1.4, lv)),
 }

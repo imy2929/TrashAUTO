@@ -434,3 +434,25 @@ body.has-loop .panel { top: 136px; }
 .awake-stage.ai0, .awake-stage.ai1, .awake-stage.ai2 { background: radial-gradient(circle at 50% 50%, #35b8ac 0%, #0b4a5e 60%, #081e29 92%); }
 .awake-stage.ai0 .awake-orb, .awake-stage.ai1 .awake-orb, .awake-stage.ai2 .awake-orb { background: radial-gradient(circle at 35% 30%, #e0fbff, #42d4f4 55%, #0b4a5e); }
 @media (max-width: 760px) { .psi-track { width: 84px; } #psi-hud { padding: 4px 8px; gap: 6px; } }
+
+/* title cheat code (up down up down left right A B) */
+#cheat-banner { font: 400 15px var(--title); color: var(--ink); background: var(--gold); border: 3px solid var(--ink); border-radius: 10px;
+  padding: 4px 12px; box-shadow: 3px 3px 0 var(--ink); align-self: flex-start; animation: alarmPulse 1.2s ease-in-out infinite; }
+
+/* shift time left on each worker chip in the allies panel */
+.wchip { position: relative; padding-bottom: 6px; }
+.wchip .wtime { position: absolute; left: 4px; right: 4px; bottom: 2px; height: 3px; border-radius: 2px; background: rgba(34, 48, 58, .25); overflow: hidden; }
+.wchip .wtime::after { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: calc(var(--f) * 100%); background: #3fae6a; }
+.wchip .wtime.low::after { background: var(--red); }
+
+/* what a curse-shop / AI-stall worker just made: icons floating up above the head */
+.made { position: absolute; left: 0; top: 0; display: flex; gap: 4px; pointer-events: none; translate: -50% -100%; animation: madeUp 1.5s ease-out forwards; z-index: 4; }
+.made .mk { display: flex; align-items: center; gap: 2px; font: 400 15px var(--title); color: #fff; background: rgba(34, 48, 58, .88); border: 2px solid #c77dff; border-radius: 9px; padding: 1px 7px 1px 4px; text-shadow: 1px 1px 0 var(--ink); }
+.made .mk i { font-style: normal; font-size: 16px; }
+.made .mk.medal { border-color: #42d4f4; } .made .mk.bp, .made .mk.ai { border-color: #ff85d0; } .made .mk.good7 { border-color: var(--gold); }
+@keyframes madeUp { 0% { opacity: 1; translate: -50% -60%; scale: .7; } 15% { scale: 1.15; } 30% { scale: 1; } 75% { opacity: 1; } 100% { opacity: 0; translate: -50% -230%; } }
+/* AI-stall workers: a medal ringed by a progress gauge */
+.label.medalring { width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center;
+  background: conic-gradient(#42d4f4 calc(var(--p, 0) * 360deg), rgba(34, 48, 58, .55) 0); box-shadow: 0 0 0 2px var(--ink); }
+.label.medalring i { font-style: normal; font-size: 17px; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--cream); }
+.mat.medalchip .gicon { font-size: 16px; }

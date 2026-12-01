@@ -283,7 +283,22 @@ const input = { mx: 0, mz: 0, action: false, actionPressed: false }
 const held = { mouse: false, touch: false, sx: 0, sz: 0 }
 let pressed = false
 const ACTION_KEYS = ['Space', 'KeyE', 'Enter']
+// Cheat code on the title screen: up, down, up, down, left, right, A, B -> loop 2 and loop 3 can be started right away (not saved).
+const CHEAT = ['ArrowUp', 'ArrowDown', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyA', 'KeyB']
+let cheatPos = 0
+let cheatOn = false
+function cheatKey(code) {
+  cheatPos = code === CHEAT[cheatPos] ? cheatPos + 1 : code === CHEAT[0] ? 1 : 0
+  if (cheatPos < CHEAT.length) return
+  cheatPos = 0
+  if (cheatOn) return
+  cheatOn = true
+  ui.titleReady(!!saved, Math.max(clearedLoop, 2))
+  document.getElementById('cheat-banner').classList.remove('hidden')
+  audio.resume().then(() => audio.sfx('fanfare', 1))
+}
 addEventListener('keydown', (e) => {
+  if (mode === 'title' && !e.repeat) cheatKey(e.code)
   if (e.target && e.target.tagName === 'SELECT') return
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault()
   if (e.repeat) return
@@ -894,7 +909,7 @@ if (location.hostname === '127.0.0.1' || location.hostname === 'localhost') {
   const qc = parseInt(q.get('cleared') || '0', 10)
   if (qc > 0) localCleared = Math.max(localCleared, qc)
 }
-clearedLoop = Math.max(cleared | 0, localCleared)
+clearedLoop = Math.max(cleared | 0, localCleared)   // (the title cheat code only shows the buttons; it is never saved)
 mode = 'title'
 ui.setLoading(1)
 ui.titleReady(!!saved, clearedLoop)

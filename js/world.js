@@ -297,8 +297,9 @@ function arrowTexture() {
   t.wrapS = THREE.RepeatWrapping
   return t
 }
-function floorTexture() {
-  return canvasTex(1024, 384, (g, w, h) => {
+function floorTexture(widthM = 60) {
+  // about 17 px per metre, so the 7.5 m tiles and the hazard border keep their size when the floor grows
+  return canvasTex(Math.min(4096, Math.round(1024 * widthM / 60 / 128) * 128), 384, (g, w, h) => {
     g.fillStyle = '#8f9a9c'; g.fillRect(0, 0, w, h)
     for (let i = 0; i < 2600; i++) { const v = 120 + Math.random() * 60; g.fillStyle = `rgba(${v},${v + 6},${v + 8},0.16)`; g.fillRect(Math.random() * w, Math.random() * h, 2 + Math.random() * 5, 2 + Math.random() * 5) }
     g.strokeStyle = 'rgba(40,52,60,.35)'; g.lineWidth = 3
@@ -398,12 +399,19 @@ export async function createWorld(canvas, onProgress) {
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.95, metalness: 0, color: '#c9d2d6' }))
   ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true
   scene.add(ground)
-  {
-    const fw = FLOOR.x1 - FLOOR.x0; const fd = FLOOR.z1 - FLOOR.z0
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(fw, fd), new THREE.MeshStandardMaterial({ map: floorTexture(), roughness: 0.9, metalness: 0.05, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }))
-    floor.rotation.x = -Math.PI / 2; floor.position.set((FLOOR.x0 + FLOOR.x1) / 2, 0.012, (FLOOR.z0 + FLOOR.z1) / 2); floor.receiveShadow = true
-    scene.add(floor)
+  // factory floor: grows east and west with research (RESEARCH.floorStep, same rule as floorRect in sim.js)
+  let floorMesh = null; let floorGrow = -1
+  function setFloor(grow) {
+    if (grow === floorGrow) return
+    floorGrow = grow
+    if (floorMesh) { scene.remove(floorMesh); floorMesh.geometry.dispose(); floorMesh.material.map.dispose(); floorMesh.material.dispose() }
+    const x0 = FLOOR.x0 - grow; const x1 = FLOOR.x1 + grow
+    const fw = x1 - x0; const fd = FLOOR.z1 - FLOOR.z0
+    floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(fw, fd), new THREE.MeshStandardMaterial({ map: floorTexture(fw), roughness: 0.9, metalness: 0.05, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }))
+    floorMesh.rotation.x = -Math.PI / 2; floorMesh.position.set((x0 + x1) / 2, 0.012, (FLOOR.z0 + FLOOR.z1) / 2); floorMesh.receiveShadow = true
+    scene.add(floorMesh)
   }
+  setFloor(0)
   {
     const tex = fenceTexture()
     const mat = new THREE.MeshStandardMaterial({ map: tex, alphaTest: 0.35, side: THREE.DoubleSide, roughness: 0.6, metalness: 0.5 })
@@ -686,6 +694,22 @@ export async function createWorld(canvas, onProgress) {
   const workerOrbGeo = new THREE.OctahedronGeometry(0.18, 0)
   const workerOrbMat = new THREE.MeshBasicMaterial({ color: '#7ceeff' })
   const workerOrbGoldMat = new THREE.MeshBasicMaterial({ color: '#ffd166' })
+  // shift-time gauge above each worker: white rim + dark track + vivid fill, never tone-mapped or fogged so it stays readable
+  const wbarRimGeo = new THREE.PlaneGeometry(1.34, 0.3)
+  const wbarBgGeo = new THREE.PlaneGeometry(1.24, 0.2)
+  const wbarFillGeo = new THREE.PlaneGeometry(1.16, 0.13)
+  const wbarRimMat = new THREE.MeshBasicMaterial({ color: '#ffffff', depthTest: false, toneMapped: false, fog: false })
+  const wbarBgMat = new THREE.MeshBasicMaterial({ color: '#10181e', depthTest: false, toneMapped: false, fog: false })
+  const WBAR_COL = { ok: '#2ee66b', mid: '#ffb300', low: '#ff2d3d' }
+  function makeWorkerBar() {
+    const g = new THREE.Group()
+    const rim = new THREE.Mesh(wbarRimGeo, wbarRimMat); rim.renderOrder = 20
+    const bg = new THREE.Mesh(wbarBgGeo, wbarBgMat); bg.renderOrder = 21; bg.position.z = 0.001
+    const fill = new THREE.Mesh(wbarFillGeo, new THREE.MeshBasicMaterial({ color: WBAR_COL.ok, depthTest: false, toneMapped: false, fog: false }))
+    fill.renderOrder = 22; fill.position.z = 0.002
+    g.add(rim, bg, fill); scene.add(g)
+    return { g, fill }
+  }
   function makeWorkerView(w) {
     const srcKey = w.shop < 3 ? 'dealer' + w.shop : w.shop === 4 ? 'player' : 'dealer2'
     const pivot = SkeletonUtils.clone(models[srcKey].pivot)
@@ -728,12 +752,13 @@ export async function createWorld(canvas, onProgress) {
     }
     pivot.position.set(w.x, 0, w.z)
     scene.add(pivot)
-    return { pivot, ringM, orb, mixer, play, yaw: w.dir || 0, lv: w.lv, robo: !!w.robo }
+    return { pivot, ringM, orb, mixer, play, yaw: w.dir || 0, lv: w.lv, robo: !!w.robo, bar: makeWorkerBar() }
   }
   function dropWorkerView(id) {
     const v = workerViews.get(id)
     if (!v) return
     scene.remove(v.pivot)
+    if (v.bar) { scene.remove(v.bar.g); v.bar.fill.material.dispose() }
     workerViews.delete(id)
   }
 
@@ -1305,6 +1330,7 @@ export async function createWorld(canvas, onProgress) {
         const col = e.rare === 'bp' ? '#ff85d0' : e.rare === 'core' ? '#ffd166' : e.rare === 'ai' ? '#ff85d0' : e.rare === 'medal' ? '#42d4f4' : e.rare === 'good' ? '#6dffb0' : '#7ceeff'
         sparkle(e.x, 2.0, e.z, col, e.rare ? 12 : 3, e.rare ? 3.5 : 1.6)
         if (e.rare) ring(e.x, e.z, 3.2, 0.55, col)
+        if (e.made && ui.popMade) ui.popMade(e.made, V(e.x, 3.3, e.z))
         break
       }
       case 'researchUp': {
@@ -1451,6 +1477,7 @@ export async function createWorld(canvas, onProgress) {
 
   /** opts: { cinematic, links: 'all' | 'none', selected: device | null, preview: { ax, az, bx, bz, ok } | null } */
   function update(sim, dt, opts = {}) {
+    setFloor(sim.research ? Math.min(RESEARCH.maxLv, sim.research.lv) * RESEARCH.floorStep : 0)
     time += dt
     const P = sim.player
     // characters
@@ -1577,6 +1604,15 @@ export async function createWorld(canvas, onProgress) {
           if (Math.random() < dt * 22) sparks.spawn(w.x + (Math.random() - 0.5) * 0.9, 0.6 + hopY + Math.random(), w.z + (Math.random() - 0.5) * 0.9, 0, 2.2, 0, 0.6, 0.26, 0.03, '#ffd166', '#ff85d0', 0.95, 0, 0)
         }
         wv.pivot.position.set(w.x, hopY, w.z)
+        // shift time left: a gauge above the head, green -> amber -> red (robo-ized workers never expire: no gauge)
+        const timed = !w.robo && Number.isFinite(w.life)
+        wv.bar.g.visible = timed && !opts.cinematic
+        if (timed) {
+          const fr = Math.max(0, Math.min(1, w.life / (w.maxLife || 45)))
+          wv.bar.g.position.set(w.x, hopY + 2.55, w.z); wv.bar.g.quaternion.copy(camera.quaternion)
+          wv.bar.fill.scale.x = Math.max(0.001, fr); wv.bar.fill.position.x = -(1 - fr) * 0.58
+          wv.bar.fill.material.color.set(fr > 0.5 ? WBAR_COL.ok : fr > 0.25 ? WBAR_COL.mid : WBAR_COL.low)
+        }
         wv.yaw = lerpAngle(wv.yaw, w.dir || 0, Math.min(1, dt * 12))
         wv.pivot.rotation.y = wv.yaw
         const sc = (0.84 + Math.min(9, w.lv - 1) * 0.025) * promoSc
