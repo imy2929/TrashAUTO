@@ -6,7 +6,7 @@ import {
   unlockPsi, buyPsiUpgrade, infuseDev, castExplosion, displayCount,
 } from './sim.js'
 import { createWorld } from './world.js'
-import { createUI } from './ui.js'
+import { createUI, fmtBig } from './ui.js'
 import { createAudio } from './audio.js'
 import { BUILDS, SPEC, AUTO, MYSTIC_POS, PSI, RESEARCH, isHopper, isBelt, isBeltId } from './data.js'
 
@@ -437,13 +437,14 @@ click('#btn-save', () => saveNow(true))
 click('#btn-story', () => { ui.show('#pause', false); startStory(() => { mode = 'pause'; ui.show('#pause', true); ui.show('#hud', true) }) })
 click('#btn-restart', () => { ui.show('#confirm', true); confirmThen = () => { ui.show('#pause', false); beginGame(null, sim.loop) } })
 click('#btn-no', () => ui.show('#confirm', false))
+click('#btn-like-ok', () => { ui.show('#likepop', false); if (ending && ending.likeShown && !ending.done) finishEnding() })
 click('#btn-yes', () => { ui.show('#confirm', false); const f = confirmThen; confirmThen = null; if (f) f() })
 click('#btn-treasure-ok', () => { ui.show('#treasure', false); mode = 'play'; audio.musicLevel(0.42) })
 click('#btn-awake-ok', () => nextAwake())
 click('#btn-awake-skip', () => endAwake())
 $('.card.awake').addEventListener('click', (e) => { if (mode === 'awake' && !e.target.closest('button')) { audio.resume(); nextAwake() } })
 click('#btn-skip', () => { if (ending && !ending.done) ending.skip = true })
-click('#btn-again', () => { ui.show('#result', false); beginGame(null, 1) })
+click('#btn-again', () => backToTitle())
 click('#btn-next-loop', () => { ui.show('#result', false); beginGame(null, sim.loop + 1) })
 click('#btn-tool-cancel', () => cancelTool())
 click('#btn-fire', () => { if (mode === 'play' && !tool) fireMolotov() })
@@ -522,6 +523,20 @@ function talkMystic() {
   }
 }
 
+/** From the result screen back to the title: a fresh yard behind it, the loop buttons for every loop cleared so far. */
+function backToTitle() {
+  for (const id of ['#result', '#likepop', '#credits', '#letterbox', '#pause']) ui.show(id, false)
+  ending = null; tool = null; selected = null; story = null; fly = null; awake = null
+  sim = createSim(null)
+  world.attach(sim); world.showVacpack(false); world.setGhost(null)
+  ui.closePanels(); ui.setTool(null, sim); ui.caption(null)
+  ui.show('#hud', false)
+  mode = 'title'
+  ui.show('#title', true)
+  ui.titleReady(!!saved, clearedLoop)
+  ui.renderText()
+  audio.musicLevel(0.3); audio.music('bgm-title')
+}
 /** The Start action: tells Palcade play begins, then starts a new game (with the opening) or the saved one. */
 async function beginGame(data, loop = 1) {
   if (starting) return
@@ -736,7 +751,7 @@ function remindTargets(dt) {
 }
 
 // ------------------------------------------------------------------ ending
-const CREDITS = [[null, 'credits_1'], ['credits_2', 'credits_3'], ['credits_2', 'credits_4'], ['credits_2', 'credits_5'], ['credits_6', 'credits_7'], ['credits_6', 'credits_8'], [null, 'credits_9'], [null, 'credits_10']]
+const CREDITS = [[null, 'credits_1'], ['credits_2', 'credits_3'], ['credits_2', 'credits_4'], ['credits_2', 'credits_5'], ['credits_6', 'credits_7'], ['credits_6', 'credits_8'], [null, 'credits_9'], [null, 'credits_10'], [null, 'credits_11']]
 const WALK_Z = 17.2
 function startEnding() {
   mode = 'ending'
@@ -786,15 +801,31 @@ function updateEnding(dt) {
     E.creditT -= dt
     if (E.creditT <= 0 && E.credit < CREDITS.length) {
       const [small, main] = CREDITS[E.credit++]
-      const v = { n: main === 'credits_3' ? E.stats.items : E.stats.machines, time: fmt(E.stats.time) }
+      const v = { n: main === 'credits_3' ? fmtBig(E.stats.items, text.locale) : E.stats.machines, time: fmt(E.stats.time) }
       ui.creditLine(small ? text.t(small) : '', text.t(main, main === 'credits_3' || main === 'credits_4' ? { n: v.n } : main === 'credits_5' ? { time: v.time } : undefined))
       E.creditT = 3.7
+      if (main === 'credits_11') E.likeAt = E.t + THANKS_LINGER   // owner, 2026-12-02: let "Thank you for playing" sink in, then ask for a like
     }
     E.extra -= dt
     if (E.extra <= 0) { E.extra = 1.6 + Math.random() * 1.8; farBoom(0.28) }
-    if (E.t >= E.walk + 32) E.skip = true
+    if (E.likeAt && E.t >= E.likeAt) { E.likeAt = 0; showLikePop() }
   }
-  if (E.skip && !E.done) finishEnding()
+  // the skip button: settle the blasts, then go straight to the like popup (its OK button opens the result screen)
+  if (E.skip && !E.done && !E.likeShown) {
+    E.skip = false
+    if (E.list.length) { for (const i of E.list) blow(sim.mountains[i]); E.list.length = 0 }
+    if (E.walk < 0) E.walk = 0
+    ui.show('#credits', false)
+    showLikePop()
+  }
+}
+const THANKS_LINGER = 9   // seconds "Thank you for playing!" stays alone on screen before the like popup
+/** "Please like the game on the TOP page" popup, once per ending, every loop. Its OK button opens the result screen. */
+function showLikePop() {
+  if (!ending || ending.likeShown) return
+  ending.likeShown = true
+  ui.show('#likepop', true)
+  audio.sfx('click', 1)
 }
 /** An extra blast somewhere behind the walk home. */
 function farBoom(vol) {
@@ -815,13 +846,23 @@ async function finishEnding() {
   clearedLoop = Math.max(clearedLoop, sim.loop)
   try { localStorage.setItem('autoscavenger_clearedLoop', String(clearedLoop)) } catch (e) { /* ignore */ }
   let rank = []
+  let record = null
   try {
     await save.set('clearedLoop', clearedLoop)
     await save.remove('save')
-    await scores.submit(E.stats.time, { order: 'asc' })
-    rank = (await scores.top(10, { order: 'asc' })) || []
+    if (sim.loop === 1) {
+      // owner, 2026-12-02: rankings are per loop. Palcade keeps one scoreboard per game, so it holds loop 1 only;
+      // loops 2+ keep the player's own best time per loop in the save data.
+      await scores.submit(E.stats.time, { order: 'asc' })
+      rank = (await scores.top(10, { order: 'asc' })) || []
+    } else {
+      const bests = (await save.get('bestTimes')) || {}
+      const prev = bests[sim.loop]
+      record = { best: prev == null ? E.stats.time : Math.min(prev, E.stats.time), isNew: prev == null || E.stats.time < prev }
+      if (record.isNew) { bests[sim.loop] = E.stats.time; await save.set('bestTimes', bests) }
+    }
   } catch (e) { console.warn('score failed', e) }
-  ui.showResult(E.stats, rank, palcade.player && palcade.player.id, sim.loop)
+  ui.showResult(E.stats, rank, palcade.player && palcade.player.id, sim.loop, record)
   await palcade.gameservice.finish()
 }
 
@@ -922,7 +963,7 @@ if (location.hostname === '127.0.0.1' || location.hostname === 'localhost') {
     get sim() { return sim }, get world() { return world }, get mode() { return mode }, get tool() { return tool }, get selected() { return selected }, ui, audio,
     build: (id, o) => build(sim, id, { free: true, ...o }),
     api: { setTo, setFilter, setMountain, setRecipe, moveDev, removeDev, canPlace, canTarget, AUTO, unlockPsi, buyPsiUpgrade, infuseDev, wakeAiBot, hireWorker, hireWorkers, roboizeWorker, giftLoveToWorker, castExplosion },
-    select, startBuild, confirmTool, beginGame, talkMystic, talkAiBot,
+    select, startBuild, confirmTool, beginGame, talkMystic, talkAiBot, startEnding, get ending() { return ending },
     setClearedLoop: (n) => { clearedLoop = n; ui.titleReady(!!saved, clearedLoop) },
     reloadFromSave: () => beginGame(JSON.parse(JSON.stringify(toSave(sim)))),
     skip: (sec) => { const idle = { mx: 0, mz: 0, action: false, actionPressed: false }; for (let i = 0; i < sec * 30 && mode === 'play'; i++) { step(sim, idle, 1 / 30); handleEvents() } },

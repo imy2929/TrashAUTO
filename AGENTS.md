@@ -84,6 +84,17 @@ imported as they are. When GitHub is ahead of the project, import it and record 
   (`sim.medalsEarned`, save key `me`), so spending medals on robo-ization does not weaken it. Its label shows "🏅 +N%".
 - Factory floor growth (owner, 2026-12-01): each research level widens the floor 2 m east and 2 m west (`RESEARCH.floorStep`,
   `floorRect(sim)` in sim.js for placement, `setFloor` in world.js rebuilds the floor mesh): 60 m -> 120 m wide at research Lv 15.
+- Ending numbers (owner, 2026-12-01): the cleared-junk count in the credits (`credits_3`) and on the result screen uses `fmtBig` (ui.js):
+  ja 3万4567 / 2億6000万 / 8兆5000億 (two units), en 1.23 million / 260 million / 8.5 trillion; plain numbers below 10,000 (ja) / 1 million (en).
+  The SDK rejects empty translations, so `result_unit` is ' 個' / ' items'.
+- Ending order (owner, 2026-12-02): every loop's credits end with "Thank you for playing!" (`credits_11`), which stays alone on screen for
+  `THANKS_LINGER` (9 s of game time); then the `#likepop` popup (z-index 46, red ♥) asks "TOPページからいいねをお願いします。励みになります！"
+  (`like_ask`); its OK button runs `finishEnding` and opens the result screen with two choices: the next loop (`#btn-next-loop`) or
+  back to the title (`#btn-again`, `backToTitle` in main.js: fresh yard, loop buttons for every cleared loop). The skip button jumps to the popup.
+  The popup shows once per ending (`showLikePop`, `ending.likeShown`).
+- Rankings per loop (owner, 2026-12-02): Palcade has ONE scoreboard per game (`scores.submit/top` take only `order`), so it holds loop 1 times only
+  (heading "最短退勤ランキング（1周目）"). Loops 2+ keep the player's own best time per loop in save key `bestTimes` ({ "2": sec, "3": sec }) and the
+  result screen shows "自己ベスト（N周目）" with "記録更新！" on a new best. Never submit loop 2+ times to `scores` (it would mix into the loop 1 ranking).
 - 愛 is used up by a promotion (owner, 2026-12-01): `promoteWorker` resets `loveBoost` to 0, so the next chance is the new level's base rate.
 - Save format is now `v: 5` (adds `loop` and the loop 2/3 state). `tools/simtest.mjs --units` has 150 checks.
 - Audio: synthesized jingles (`synth`, e.g. the item-get flourish) go through the SFX bus.

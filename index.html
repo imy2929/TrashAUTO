@@ -137,6 +137,14 @@
   </div>
 </div>
 
+<div id="likepop" class="overlay dim hidden">
+  <div class="card small likepop">
+    <div class="likeheart">♥</div>
+    <p data-t="like_ask"></p>
+    <div class="row"><button id="btn-like-ok" class="mid" data-t="like_ok"></button></div>
+  </div>
+</div>
+
 <div id="treasure" class="overlay dim hidden">
   <div class="card treasure">
     <div class="rays"></div>
@@ -188,7 +196,7 @@
       <div><span data-t="result_items"></span><b id="res-items"></b></div>
       <div><span data-t="result_machines"></span><b id="res-machines"></b></div>
     </div>
-    <h3 data-t="result_best"></h3>
+    <h3 id="res-best-h"></h3>
     <ol id="res-rank"></ol>
     <div class="row">
       <button id="btn-next-loop" class="big ngplus"></button>

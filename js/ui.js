@@ -5,6 +5,30 @@ import { aiBotBoost, bagCap, buildCost, buildCount, buildMax, buildVisible, canA
 const $ = (s) => document.querySelector(s)
 const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e }
 const fmtNum = (n) => Math.round(n).toLocaleString()
+/**
+ * Big counts with units (owner, 2026-12-01: the ending shows 万 / 億 ...). ja: 1億2345万, 3兆500億; en: 12.3 million, 4.56 billion.
+ * Below 10,000 (ja) / 1,000,000 (en) the plain number with separators is used.
+ */
+export function fmtBig(n, locale) {
+  n = Math.max(0, Math.round(n))
+  if (locale === 'ja') {
+    const units = [['京', 1e16], ['兆', 1e12], ['億', 1e8], ['万', 1e4]]
+    let out = ''; let rest = n; let used = 0
+    for (const [u, v] of units) {
+      if (used >= 2) break
+      const k = Math.floor(rest / v)
+      if (k > 0) { out += String(k) + u; rest -= k * v; used++ } else if (used) used++
+    }
+    if (!out) return n.toLocaleString('ja-JP')
+    if (used < 2 && rest > 0 && n < 1e8) out += String(rest)   // e.g. 3万4567
+    return out
+  }
+  const units = [['quadrillion', 1e15], ['trillion', 1e12], ['billion', 1e9], ['million', 1e6]]
+  for (const [u, v] of units) {
+    if (n >= v) { const x = n / v; return `${x >= 100 ? Math.round(x) : x >= 10 ? x.toFixed(1).replace(/\.0$/, '') : x.toFixed(2).replace(/\.?0+$/, '')} ${u}` }
+  }
+  return n.toLocaleString('en-US')
+}
 
 export function fmtTime(sec) {
   const s = Math.max(0, Math.floor(sec)); const m = Math.floor(s / 60)
@@ -908,10 +932,17 @@ export function createUI(text, actions) {
       c.classList.add('on')
     }, 700)
   }
-  function showResult(stats, rank, meId, loop = 1) {
-    $('#res-time').textContent = fmtTime(stats.time); $('#res-items').textContent = fmtNum(stats.items); $('#res-machines').textContent = String(stats.machines)
+  function showResult(stats, rank, meId, loop = 1, record = null) {
+    $('#res-time').textContent = fmtTime(stats.time); $('#res-items').textContent = fmtBig(stats.items, text.locale) + t('result_unit'); $('#res-machines').textContent = String(stats.machines)
+    // per loop: loop 1 shows Palcade's ranking, loops 2+ the player's own best time of that loop
+    $('#res-best-h').textContent = loop === 1 ? t('result_best_l1') : t('result_best_own', { n: loop })
     const ol = $('#res-rank'); ol.textContent = ''
-    if (!rank || !rank.length) ol.append(el('li', '', t('result_noRank')))
+    if (loop > 1) {
+      if (record) {
+        const li = el('li', record.isNew ? 'me' : ''); li.append(el('span', '', t('result_own_best')), el('span', '', fmtTime(record.best) + (record.isNew ? ' ' + t('result_new_record') : '')))
+        ol.append(li)
+      } else ol.append(el('li', '', t('result_noRank')))
+    } else if (!rank || !rank.length) ol.append(el('li', '', t('result_noRank')))
     else rank.forEach((r, i) => { const li = el('li', r.userId === meId ? 'me' : ''); li.append(el('span', '', `${i + 1}. ${r.name}`), el('span', '', fmtTime(r.best))); ol.append(li) })
     const next = loop + 1
     $('#btn-next-loop').textContent = next === 2 ? t('nextLoop2') : next === 3 ? t('nextLoop3') : t('nextLoopN', { n: next })
