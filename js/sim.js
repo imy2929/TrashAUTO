@@ -8,7 +8,7 @@ import {
   ITEM_TYPES, TREASURE, MOUNTAINS, DEALERS, MYSTIC_POS, AI_BOT_POS, AI_STALL_POS, FLOOR, SPAWN, BOUNDS, BUTTON_POS, WORKBENCH, AUTO,
   SPEC, PLAYER, BUILDS, TURBO_STEP, BLAST, BELT_COST, BELT2_COST, CLEAR_BONUS, UNLOCK_AT, profile, wobble,
   NM, NS, NC, JUNK_TYPES, recipesOf, isCrane, isCannon, isHopper, isBelt, isBeltId, MOLOTOV,
-  PSI, MERCHANT, RESEARCH, actualMult, dispPerActual, infuseCostOf,
+  PSI, MERCHANT, RESEARCH, actualMult, dispPerActual, infuseCostOf, guideKeyOf, allyGuideKeyOf,
 } from './data.js'
 
 const MAT = ITEM_TYPES.map((t) => t.mat)
@@ -2449,6 +2449,7 @@ export function createSim(save, opts = {}) {
     treasureT: 0,
     phase: 'play', // play | found | boom
     stats: { picked: 0, given: 0, fed: 0, processed: 0, built: 0, manage: 0, rate: 0, blasted: 0, wired: 0, goods: 0, made: 0 },
+    guides: {},
     events: [],
     nextId: 1,
     hintT: 0,
@@ -2566,6 +2567,7 @@ export function toSave(sim) {
     }),
     tr: sim.treasure === 'found' ? 'found' : transitTreasure ? 'transit' : 'buried',
     st: { ...sim.stats, rate: 0 },
+    gd: Object.keys(sim.guides || {}).filter((k) => sim.guides[k]),
     px: r1(sim.player.x), pz: r1(sim.player.z),
   }
 }
@@ -2683,6 +2685,15 @@ function applySave(sim, s) {
   if (sim.treasure === 'found') sim.phase = 'found'
   if (sim.treasure === 'transit') startCourier(sim, 1)
   Object.assign(sim.stats, s.st || {})
+  if (Array.isArray(s.gd)) {
+    for (const k of s.gd) sim.guides[k] = true
+  } else {
+    // Older saves before guides existed: treat already-built device types as seen
+    for (const d of sim.devs) { const k = guideKeyOf(d.kind); if (k) sim.guides[k] = true }
+    if (sim.blastN > 0) sim.guides.blast = true
+    if (sim.psi && sim.psi.infuse) sim.guides.psiInfuse = true
+    for (const w of sim.workers) { const ak = allyGuideKeyOf(w.shop); if (ak) sim.guides[ak] = true }
+  }
   sim.player.x = s.px ?? SPAWN.x; sim.player.z = s.pz ?? SPAWN.z
   sim.events.length = 0
   sim.dirty = true

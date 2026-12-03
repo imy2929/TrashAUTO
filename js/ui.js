@@ -1,5 +1,5 @@
 // HUD, build menu, device card, manage panel, world labels and overlays. DOM only; text always comes from the dictionary.
-import { ITEM_TYPES, MAT_IDS, MAT_COLORS, CAT_COLORS, GOOD_ICONS, BUILDS, SPEC, AUTO, NM, NS, MYSTIC_POS, AI_STALL_POS, PSI, MERCHANT, RESEARCH, devColor, recipesOf, isCrane, isCannon, isHopper, isBelt, isBeltId, infuseCostOf } from './data.js'
+import { ITEM_TYPES, MAT_IDS, MAT_COLORS, CAT_COLORS, GOOD_ICONS, BUILDS, SPEC, AUTO, NM, NS, FLOOR, MYSTIC_POS, AI_STALL_POS, PSI, MERCHANT, RESEARCH, GUIDE_DEF, guideKeyOf, allyGuideKeyOf, devColor, recipesOf, isCrane, isCannon, isHopper, isBelt, isBeltId, infuseCostOf } from './data.js'
 import { aiBotBoost, bagCap, buildCost, buildCount, buildMax, buildVisible, canAfford, canTarget, isInlet, mountainEmpty, totalRemaining, beltCost, displayCount, psiMaxEnergy, psiReach, psiRate, psiLevel, psiUpgradeCost, psiUpgradeVisible, psiUpgradeMax, canAffordPsi, maxTotalWorkers, totalWorkerCount, shopWorkerCount, maxHireLv, hireLevel, hireCost, canHireWorker, promoteChance, workerLoveBonus, workerPromoteChance, canGiftLove, roboCost, canRoboizeWorker } from './sim.js'
 
 const $ = (s) => document.querySelector(s)
@@ -41,6 +41,7 @@ const HINT = { carrier: 'carrier', autoCarrier: 'carrier', drone: 'carrier', bel
 const WARN = new Set(['noTarget', 'noAccept', 'noReach', 'noItems', 'queueFull', 'clogged', 'noHopper'])
 const HAS_FILTER = new Set(['carrier', 'autoCarrier', 'drone', 'belt', 'belt2', 'cannon', 'longCannon', 'hyperCannon', 'crane', 'bigCrane', 'hyperCrane', 'robovac', 'omniVac'])
 const HAS_TO = new Set(['carrier', 'autoCarrier', 'cannon', 'longCannon', 'hyperCannon', 'crane', 'bigCrane', 'hyperCrane', 'robovac', 'omniVac', 'press', 'assembler', 'decL'])
+const INTRO_GOALS = new Set(['goal_pick', 'goal_give', 'goal_carrier', 'goal_wire', 'goal_feed', 'goal_vacuum', 'goal_dec', 'goal_robovac', 'goal_mystic', 'goal_aibot'])
 
 export function createUI(text, actions) {
   const t = (k, v) => text.t(k, v)
@@ -93,6 +94,7 @@ export function createUI(text, actions) {
     matEls.forEach((c, m) => { c.title = m < 3 ? t('mat_' + MAT_IDS[m]) : m === 3 ? t('mat_oil') : catName(m) })
     if (state.intro) showIntro(state.intro.i, state.intro.n, state.intro.loop)
     if (state.awake != null) showAwake(state.awake.i, state.awake.kind)
+    if (state.guide) showGuide(state.guide.key, state.guide.opts)
     if (state.caption) caption(state.caption)
   }
 
@@ -182,10 +184,20 @@ export function createUI(text, actions) {
     if (strong) { const s = el('b', '', strong); e.append(s) }
     if (b) e.append(el('small', '', b))
   }
-  function updateLabels(sim, world) {
+  function updateLabels(sim, world, opts = {}) {
     for (const l of labels.values()) l.seen = false
     const P = sim.player
     const all = state.build || state.manage || !!state.tool   // while building or managing, every device shows its name and route
+    if (opts.floorGuide) {
+      const l = label('floor-here', 'floor-here')
+      const cz = (FLOOR.z0 + FLOOR.z1) / 2
+      let s = world.toScreen(0, 1.4, cz)
+      if (s) {
+        const W = window.innerWidth; const H = window.innerHeight
+        s = { x: Math.min(W - 140, Math.max(140, s.x)), y: Math.min(H - 120, Math.max(120, s.y)) }
+      }
+      place(l, s, `fh|${text.locale}`, (e) => { setLines(e, t('floor_here_main'), t('floor_here_sub')) })
+    }
     for (const M of sim.mountains) {
       const l = label('m' + M.i, M.i === 9 ? 'mega' : '')
       if (mountainEmpty(M) || !M.unlocked) { place(l, null); continue }
@@ -292,7 +304,14 @@ export function createUI(text, actions) {
         if (b.id in DEC_MAT) img.style.borderColor = MAT_COLORS[DEC_MAT[b.id]]
         const h = el('h3', '', buildName(b.id))
         if (lim > 1 && lim < 90) h.append(el('small', '', `${n}/${lim}`))
-        const btn = el('button', '', max ? t('build_max') : t('build_btn'))
+        if (guideKeyOf(b.id)) {
+          const hb = el('button', 'helpbtn', '?')
+          hb.title = t('guide_help_tip')
+          hb.setAttribute('aria-label', t('guide_help_tip'))
+          hb.onclick = (ev) => { ev.stopPropagation(); actions.showGuide && actions.showGuide(b.id) }
+          h.append(hb)
+        }
+        const btn = el('button', 'build-go', max ? t('build_max') : t('build_btn'))
         btn.disabled = max
         btn.onclick = () => actions.build(b.id)
         const desc = b.id in DEC_MAT ? t('build_dec_d', { mat: t('mat_' + MAT_IDS[DEC_MAT[b.id]]) }) : t('build_' + b.id + '_d')
@@ -312,7 +331,7 @@ export function createUI(text, actions) {
       const cost = isBeltId(b.id) ? beltCost(SPEC[b.id].min, b.id) : buildCost(sim, b)
       const ok = !max && canAfford(sim, cost)
       card.classList.toggle('can', ok)
-      const btn = card.querySelector('button'); if (!max) btn.disabled = !ok
+      const btn = card.querySelector('button.build-go'); if (btn && !max) btn.disabled = !ok
       for (const chip of card.querySelectorAll('.cost')) chip.classList.toggle('lack', sim.mats[+chip.dataset.m] < +chip.dataset.c)
     }
   }
@@ -414,6 +433,14 @@ export function createUI(text, actions) {
       card.style.setProperty('--c', colors[i])
       const h = el('h3', '', merchantName(i))
       h.append(el('small', '', `Lv ${mr.lv}/${MERCHANT.maxLv}`))
+      const agk = allyGuideKeyOf(i)
+      if (agk) {
+        const hb = el('button', 'helpbtn', '?')
+        hb.title = t('guide_help_tip')
+        hb.setAttribute('aria-label', t('guide_help_tip'))
+        hb.onclick = (ev) => { ev.stopPropagation(); actions.showGuide && actions.showGuide(agk) }
+        h.append(hb)
+      }
       const btns = el('div', 'hire-btns')
       const btn = el('button', '', full ? t('worker_full') : t('worker_hire_btn', { lv: hLv }))
       btn.disabled = !ok
@@ -513,6 +540,13 @@ export function createUI(text, actions) {
         const h = el('h3', '', t('psi_' + u.id))
         if (!Number.isFinite(lim)) h.append(el('small', '', `Lv ${lv} (∞)`))
         else if (lim > 1) h.append(el('small', '', `Lv ${lv}/${lim}`))
+        if (u.id === 'infuse') {
+          const hb = el('button', 'helpbtn', '?')
+          hb.title = t('guide_help_tip')
+          hb.setAttribute('aria-label', t('guide_help_tip'))
+          hb.onclick = (ev) => { ev.stopPropagation(); actions.showGuide && actions.showGuide('psiInfuse') }
+          h.append(hb)
+        }
         const btn = el('button', '', max ? t('psi_btn_done') : cur === 'ai' ? t('psi_btn_learn') : t('psi_btn_up'))
         btn.disabled = !ok
         btn.onclick = () => actions.buyPsi && actions.buyPsi(u.id)
@@ -629,6 +663,10 @@ export function createUI(text, actions) {
       body.textContent = ''; ddyn.length = 0
       $('#dev-name').textContent = (d.cursed ? '✦ ' : '') + devName(d) + (mLv > 0 ? ` Lv${mLv}` : '')
       $('#panel-dev').style.setProperty('--c', d.cursed ? '#c77dff' : colorOf(d))
+      const devHelp = $('#btn-dev-help')
+      const devGuide = d.kind === 'dealer' && sim.loop >= 3 ? 'allyHaul' : guideKeyOf(d.kind)
+      devHelp.classList.toggle('hidden', !devGuide)
+      devHelp.onclick = devGuide ? () => actions.showGuide && actions.showGuide(devGuide) : null
       const s = el('span', 'st'); const head = el('div', 'devhead'); head.append(s, el('span', 'hintline', t(d.kind === 'dealer' ? 'dev_dealer' : d.kind === 'depot' ? 'dev_hint_depot' : d.kind === 'disposer' ? 'dev_hint_disposer' : d.kind === 'drone' ? 'dev_hint_drone' : d.proc || (isInlet(d) && !HINT[d.kind]) ? 'dev_hint_proc' : 'dev_hint_' + HINT[d.kind])))
       body.append(head)
       ddyn.push(() => setSt(s, d))
@@ -745,9 +783,9 @@ export function createUI(text, actions) {
   }
 
   // ---------------- per-frame
-  function update(sim, world, dt, show, hudOn = true) {
+  function update(sim, world, dt, show, hudOn = true, opts = {}) {
     if (!show) { hideLabels(); return }
-    updateLabels(sim, world)
+    updateLabels(sim, world, opts)
     if (!hudOn) return
     state.hudT -= dt
     if (state.hudT <= 0) {
@@ -762,7 +800,13 @@ export function createUI(text, actions) {
       const mv = sim.roboMedals || 0
       if (state.lastMedals !== mv) { state.lastMedals = mv; medalEl.querySelector('b').textContent = String(mv); medalEl.classList.remove('bump'); void medalEl.offsetWidth; medalEl.classList.add('bump') }
       const gk = goalKey(sim)
-      if (gk !== state.goal) { state.goal = gk; $('#goal-text').textContent = t(gk); const g = $('#goal'); g.classList.remove('pop'); void g.offsetWidth; g.classList.add('pop') }
+      if (gk !== state.goal) {
+        state.goal = gk
+        $('#goal-text').textContent = t(gk)
+        const g = $('#goal')
+        g.classList.toggle('intro', INTRO_GOALS.has(gk))
+        g.classList.remove('pop'); void g.offsetWidth; g.classList.add('pop')
+      }
       const cap = bagCap(sim)
       const bagKey = sim.bag.join('') + '|' + cap + text.locale
       if (state.bagKey !== bagKey) {
@@ -922,6 +966,35 @@ export function createUI(text, actions) {
     $('#awake-page').textContent = `${i + 1} / 3`
     $('#btn-awake-ok').textContent = t(i === 2 ? (kind === 'ai' ? 'ai_ok' : 'awake_ok') : 'intro_next')
   }
+  function showGuide(key, opts = {}) {
+    if (!key || !GUIDE_DEF[key]) {
+      state.guide = null
+      show('#guide', false)
+      return
+    }
+    const def = GUIDE_DEF[key]
+    const pages = def.pages
+    const page = Math.max(0, Math.min(pages.length - 1, opts.page | 0))
+    const pageKey = pages[page]
+    state.guide = { key, opts: { ...opts, page } }
+    const ov = $('#guide')
+    ov.classList.toggle('floor-mode', !!def.floor)
+    ov.classList.toggle('large', !!def.large)
+    $('#guide-title').textContent = t(`guide_${key}_title`)
+    const pg = $('#guide-page')
+    pg.classList.toggle('hidden', pages.length <= 1)
+    if (pages.length > 1) pg.textContent = `${page + 1} / ${pages.length}`
+    const em = $('#guide-em')
+    em.classList.toggle('hidden', !def.em)
+    em.classList.toggle('psi', def.em === 'psi')
+    if (def.em) em.textContent = t(`guide_${key}_em`)
+    $('#guide-one').textContent = t(`guide_${pageKey}_one`)
+    $('#btn-guide-prev').classList.toggle('hidden', !(pages.length > 1 && page > 0))
+    const isLast = page >= pages.length - 1
+    const okKey = !isLast ? 'guide_next' : opts.action === 'place' ? 'guide_ok_place' : opts.action === 'target' ? 'guide_ok_target' : 'guide_ok'
+    $('#btn-guide-ok').textContent = t(okKey)
+    show('#guide', true)
+  }
   function creditLine(small, main) {
     const c = $('#credit-line')
     c.classList.remove('on')
@@ -965,7 +1038,7 @@ export function createUI(text, actions) {
   }
 
   return {
-    renderText, toast, gain, popMade, lack, update, openPanel, closePanels, setBuildTab, show, setLoading, titleReady, showTreasure, showAwake, showPromoBanner, creditLine, showResult,
+    renderText, toast, gain, popMade, lack, update, openPanel, closePanels, setBuildTab, show, setLoading, titleReady, showTreasure, showAwake, showGuide, showPromoBanner, creditLine, showResult,
     showDevice, setTool, showIntro, caption, devName, mountainName, buildName,
     get panelOpen() { return state.build || state.manage || !!state.dev },
     get device() { return state.dev },

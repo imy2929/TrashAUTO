@@ -401,15 +401,43 @@ export async function createWorld(canvas, onProgress) {
   scene.add(ground)
   // factory floor: grows east and west with research (RESEARCH.floorStep, same rule as floorRect in sim.js)
   let floorMesh = null; let floorGrow = -1
+  let floorGuideGroup = null; let floorGuideGlow = null; let floorGuideBars = []
+  const floorGuideFillMat = new THREE.MeshBasicMaterial({ color: '#ffd166', transparent: true, opacity: 0.16, depthWrite: false })
+  const floorGuideBarMat = new THREE.MeshBasicMaterial({ color: '#ffd166', transparent: true, opacity: 0.92, depthWrite: false })
   function setFloor(grow) {
     if (grow === floorGrow) return
     floorGrow = grow
     if (floorMesh) { scene.remove(floorMesh); floorMesh.geometry.dispose(); floorMesh.material.map.dispose(); floorMesh.material.dispose() }
+    if (floorGuideGroup) {
+      floorGuideGroup.traverse((n) => { if (n.isMesh) n.geometry.dispose() })
+      scene.remove(floorGuideGroup)
+      floorGuideBars = []
+    }
     const x0 = FLOOR.x0 - grow; const x1 = FLOOR.x1 + grow
     const fw = x1 - x0; const fd = FLOOR.z1 - FLOOR.z0
+    const cx = (x0 + x1) / 2; const cz = (FLOOR.z0 + FLOOR.z1) / 2
     floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(fw, fd), new THREE.MeshStandardMaterial({ map: floorTexture(fw), roughness: 0.9, metalness: 0.05, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }))
-    floorMesh.rotation.x = -Math.PI / 2; floorMesh.position.set((x0 + x1) / 2, 0.012, (FLOOR.z0 + FLOOR.z1) / 2); floorMesh.receiveShadow = true
+    floorMesh.rotation.x = -Math.PI / 2; floorMesh.position.set(cx, 0.012, cz); floorMesh.receiveShadow = true
     scene.add(floorMesh)
+    // Bright pulsing frame shown when guiding the player to place a factory-floor machine
+    floorGuideGroup = new THREE.Group()
+    floorGuideGroup.visible = false
+    floorGuideGlow = new THREE.Mesh(new THREE.PlaneGeometry(fw - 0.6, fd - 0.6), floorGuideFillMat)
+    floorGuideGlow.rotation.x = -Math.PI / 2; floorGuideGlow.position.set(cx, 0.045, cz); floorGuideGlow.renderOrder = 5
+    floorGuideGroup.add(floorGuideGlow)
+    const bw = 0.7
+    const edges = [
+      [fw, bw, cx, FLOOR.z0 + bw / 2],
+      [fw, bw, cx, FLOOR.z1 - bw / 2],
+      [bw, fd, x0 + bw / 2, cz],
+      [bw, fd, x1 - bw / 2, cz],
+    ]
+    for (const [w, d, ex, ez] of edges) {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), floorGuideBarMat)
+      m.rotation.x = -Math.PI / 2; m.position.set(ex, 0.06, ez); m.renderOrder = 6
+      floorGuideGroup.add(m); floorGuideBars.push(m)
+    }
+    scene.add(floorGuideGroup)
   }
   setFloor(0)
   {
@@ -701,16 +729,16 @@ export async function createWorld(canvas, onProgress) {
   const wbarRimMat = new THREE.MeshBasicMaterial({ color: '#ffffff', depthTest: false, toneMapped: false, fog: false })
   const wbarBgMat = new THREE.MeshBasicMaterial({ color: '#10181e', depthTest: false, toneMapped: false, fog: false })
   const WBAR_COL = { ok: '#2ee66b', mid: '#ffb300', low: '#ff2d3d' }
-  function makeWorkerBar() {
+  function makeWorkerBar(targetScene = scene) {
     const g = new THREE.Group()
     const rim = new THREE.Mesh(wbarRimGeo, wbarRimMat); rim.renderOrder = 20
     const bg = new THREE.Mesh(wbarBgGeo, wbarBgMat); bg.renderOrder = 21; bg.position.z = 0.001
     const fill = new THREE.Mesh(wbarFillGeo, new THREE.MeshBasicMaterial({ color: WBAR_COL.ok, depthTest: false, toneMapped: false, fog: false }))
     fill.renderOrder = 22; fill.position.z = 0.002
-    g.add(rim, bg, fill); scene.add(g)
+    g.add(rim, bg, fill); targetScene.add(g)
     return { g, fill }
   }
-  function makeWorkerView(w) {
+  function makeWorkerView(w, targetScene = scene) {
     const srcKey = w.shop < 3 ? 'dealer' + w.shop : w.shop === 4 ? 'player' : 'dealer2'
     const pivot = SkeletonUtils.clone(models[srcKey].pivot)
     const tint = w.shop === 3 ? new THREE.Color('#7f5af0') : w.shop === 4 ? new THREE.Color('#42d4f4') : null
@@ -751,8 +779,8 @@ export async function createWorld(canvas, onProgress) {
       cur = next
     }
     pivot.position.set(w.x, 0, w.z)
-    scene.add(pivot)
-    return { pivot, ringM, orb, mixer, play, yaw: w.dir || 0, lv: w.lv, robo: !!w.robo, bar: makeWorkerBar() }
+    targetScene.add(pivot)
+    return { pivot, ringM, orb, mixer, play, yaw: w.dir || 0, lv: w.lv, robo: !!w.robo, promoT: 0, bar: makeWorkerBar(targetScene) }
   }
   function dropWorkerView(id) {
     const v = workerViews.get(id)
@@ -768,7 +796,7 @@ export async function createWorld(canvas, onProgress) {
   const tankGoldMat = new THREE.MeshStandardMaterial({ color: '#ffd166', roughness: 0.35, metalness: 0.6, emissive: '#5a3a00', emissiveIntensity: 0.3 })
   const tankTreadMat = new THREE.MeshStandardMaterial({ color: '#262c32', roughness: 0.8, metalness: 0.2 })
   const tankCoreMat = new THREE.MeshBasicMaterial({ color: '#ff85d0' })
-  function makeTankView(tk) {
+  function makeTankView(tk, targetScene = scene) {
     const g = new THREE.Group()
     const hull = new THREE.Group()
     const body = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.95, 3.2), tankHullMat)
@@ -790,7 +818,7 @@ export async function createWorld(canvas, onProgress) {
     const ringM = zoneRing(2.4, '#ff85d0'); ringM.material.blending = THREE.AdditiveBlending; ringM.position.y = 0.06
     g.add(hull, turret, ringM)
     g.position.set(tk.x, 0, tk.z)
-    scene.add(g)
+    targetScene.add(g)
     return { g, hull, turret, barrel, muzzle, core, ringM, yaw: tk.dir || 0, tyaw: tk.turret || 0 }
   }
   function dropTankView(id) {
@@ -864,11 +892,11 @@ export async function createWorld(canvas, onProgress) {
     const funnel = new THREE.Mesh(funnelGeo, fast ? goldTrim : funnelMat); funnel.position.set(0.2, 0.95, 0); funnel.castShadow = true; g.add(funnel)
     return { g, tex, funnel }
   }
-  function makeView(d) {
+  function makeView(d, targetScene = scene, cloneStall = false) {
     const v = { kind: d.kind, pop: 0, g: new THREE.Group(), parts: {}, dir: d.dir || 0, x: d.x, z: d.z, y: 0, kick: 0, spin: 0 }
     const S = SPEC[d.kind]
     if (d.kind === 'dealer') {
-      v.body = stalls[d.mat]; v.body.position.set(d.x, 0, d.z); v.g.add(v.body)
+      v.body = cloneStall ? stalls[d.mat].clone(true) : stalls[d.mat]; v.body.position.set(d.x, 0, d.z); v.g.add(v.body)
     } else if (d.proc) {
       const V = VARIANT[d.kind]
       v.body = V ? tintClone(MODEL_OF[d.kind], V.tint, V.em) : d.kind === 'furnace' || d.kind === 'decL' || d.kind === 'depot' ? models[MODEL_OF[d.kind]].pivot.clone(true) : tintClone('decomposer', new THREE.Color(MAT_COLORS[d.mat]).lerp(new THREE.Color('#ffffff'), 0.6))
@@ -896,7 +924,7 @@ export async function createWorld(canvas, onProgress) {
     if (d.zone && !S.mover && !isBelt(d)) {
       v.zone = zoneRing(d.zone, matColor(d)); v.zone.position.set(d.ix, 0.035, d.iz); v.g.add(v.zone)
     }
-    scene.add(v.g)
+    targetScene.add(v.g)
     return v
   }
   function dropView(id) {
@@ -988,7 +1016,7 @@ export async function createWorld(canvas, onProgress) {
   const flyers = []   // { type, fx,fy,fz, target(fn), t, dur, h, rot }
   const debris = []   // { type, x,y,z, vx,vy,vz, rx,ry,rz, wx,wy,wz, life, s }
   const fires = []    // { x, z, r, t }
-  const cam = { zoom: 1.1, shake: 0, free: false, focus: null, pos: V(0, 20, 20), look: V(), cur: V(0, 20, 20), curLook: V(), first: true }
+  const cam = { zoom: 1.1, shake: 0, free: false, focus: null, focusZoom: 0, pos: V(0, 20, 20), look: V(), cur: V(0, 20, 20), curLook: V(), first: true }
   let tod = 0; let todTarget = 0
   let time = 0
   const tA = new THREE.Color(); const tB = new THREE.Color()
@@ -1049,7 +1077,7 @@ export async function createWorld(canvas, onProgress) {
     for (const b of promoBeams) b.m.visible = false
     fireworks.length = 0
     flyers.length = 0; debris.length = 0; fires.length = 0
-    cam.first = true; cam.free = false; cam.shake = 0; cam.focus = null
+    cam.first = true; cam.free = false; cam.shake = 0; cam.focus = null; cam.focusZoom = 0
     button.visible = buttonRing.visible = sim.phase === 'found'
     mysticGroup.visible = sim.loop >= 2
     aiStallGroup.visible = aiNpc.visible = aiRing.visible = sim.loop >= 3
@@ -1930,14 +1958,25 @@ export async function createWorld(canvas, onProgress) {
     for (const f of flashes) { if (f.t > 0) { f.t -= dt; f.l.intensity *= Math.exp(-dt * 7); if (f.t <= 0) f.l.intensity = 0 } }
     smoke.update(dt); sparks.update(dt)
 
+    // factory floor guide highlight (shown while explaining or placing floor-only machines)
+    if (floorGuideGroup) {
+      floorGuideGroup.visible = !!opts.floorGuide && !opts.cinematic
+      if (floorGuideGroup.visible) {
+        const pulse = 0.5 + 0.5 * Math.sin(time * 5.2)
+        floorGuideFillMat.opacity = 0.1 + pulse * 0.14
+        floorGuideBarMat.opacity = 0.65 + pulse * 0.35
+      }
+    }
+
     // light and camera
     if (!opts.cinematic) todTarget = progressOf(sim)
     tod += (todTarget - tod) * Math.min(1, dt * 0.6)
     applyTod(tod)
     if (!cam.free) {
       const fx = cam.focus ? cam.focus.x : P.x; const fz = cam.focus ? cam.focus.z : P.z
+      const z = cam.focus && cam.focusZoom ? cam.focusZoom : cam.zoom
       cam.look.set(fx, 1.0, fz)
-      cam.pos.set(fx, 1 + 11.5 * cam.zoom, fz + 14 * cam.zoom)
+      cam.pos.set(fx, 1 + 11.5 * z, fz + 14 * z)
     }
     const k = cam.first || cam.cut ? 1 : Math.min(1, dt * (cam.free ? (cam.rate || 2.2) : 5))
     cam.first = false; cam.cut = false
@@ -1990,9 +2029,545 @@ export async function createWorld(canvas, onProgress) {
     return true
   }
 
+  // ---- live 3D miniature demo stage (real game view inside guide popups)
+  const dScene = new THREE.Scene()
+  dScene.environment = scene.environment
+  dScene.environmentIntensity = 0.58
+  dScene.background = new THREE.Color('#bdd6e6')
+  dScene.fog = new THREE.Fog('#c9d9e6', 52, 160)
+  const dCam = new THREE.PerspectiveCamera(36, 1.8, 0.5, 300)
+  const dSun = new THREE.DirectionalLight('#fff3dc', 2.55)
+  dSun.position.set(-28, 46, 26)
+  dScene.add(dSun, new THREE.HemisphereLight('#cfe2ff', '#8d8f82', 0.95))
+  const dGround = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), ground.material)
+  dGround.rotation.x = -Math.PI / 2
+  dScene.add(dGround)
+  const dFloor = new THREE.Mesh(new THREE.PlaneGeometry(FLOOR.x1 - FLOOR.x0, FLOOR.z1 - FLOOR.z0), new THREE.MeshStandardMaterial({ map: floorTexture(FLOOR.x1 - FLOOR.x0), roughness: 0.9, metalness: 0.05, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }))
+  dFloor.rotation.x = -Math.PI / 2
+  dFloor.position.set((FLOOR.x0 + FLOOR.x1) / 2, 0.012, (FLOOR.z0 + FLOOR.z1) / 2)
+  dScene.add(dFloor)
+  const dSmoke = makeParticles(360, false)
+  const dSparks = makeParticles(420, true)
+  dScene.add(dSmoke.points, dSparks.points)
+  const D_CAP = 320
+  const dDyn = geos.map((g, t) => {
+    const m = new THREE.InstancedMesh(g, itemMats[t], D_CAP)
+    for (let i = 0; i < D_CAP; i++) m.setColorAt(i, new THREE.Color(0.86, 0.85, 0.82))
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.count = 0; m.frustumCulled = false
+    dScene.add(m)
+    return m
+  })
+  function dDynPush(type, x, y, z, rx, ry, rz, s) {
+    if (type === TREASURE || type < 0 || type >= dDyn.length) return
+    const m = dDyn[type]
+    if (m.count >= D_CAP) return
+    tmpE.set(rx, ry, rz); tmpQ.setFromEuler(tmpE); tmpS.set(s, s, s); tmpP.set(x, y, z)
+    tmpM.compose(tmpP, tmpQ, tmpS)
+    m.setMatrixAt(m.count++, tmpM)
+  }
+  const dCharge = models.charge.pivot.clone(true); dCharge.visible = false; dScene.add(dCharge)
+  const dDealerNpcs = [0, 1, 2].map((m) => {
+    const npc = SkeletonUtils.clone(models['dealer' + m].pivot)
+    npc.position.set(DEALERS[m].hx, 0, DEALERS[m].hz); npc.visible = false; dScene.add(npc)
+    const mx = new THREE.AnimationMixer(npc)
+    const cl = models['dealer' + m].animations.find((c) => c.name.toLowerCase().includes('idle'))
+    if (cl) mx.clipAction(cl).play()
+    return { npc, mx }
+  })
+  const dMysticGroup = new THREE.Group()
+  const dMysticStall = mysticStall.clone(true); dMysticGroup.add(dMysticStall)
+  const dMysticRing = auraRing(2.8); dMysticRing.position.set(MYSTIC_POS.hx, 0.04, MYSTIC_POS.hz); dMysticGroup.add(dMysticRing)
+  const dMysticNpc = SkeletonUtils.clone(mysticNpc); dMysticGroup.add(dMysticNpc)
+  dMysticGroup.visible = false; dScene.add(dMysticGroup)
+  const dMysticMixer = new THREE.AnimationMixer(dMysticNpc)
+  { const cl = models.dealer0.animations.find((c) => c.name.toLowerCase().includes('idle')); if (cl) dMysticMixer.clipAction(cl).play() }
+  const dAiStallGroup = aiStallGroup.clone(true); dAiStallGroup.visible = false; dScene.add(dAiStallGroup)
+  const dAiNpc = SkeletonUtils.clone(aiNpc); dAiNpc.visible = false; dScene.add(dAiNpc)
+  const dAiMixer = new THREE.AnimationMixer(dAiNpc)
+  const dAiActs = {}
+  {
+    const find = (...words) => models.player.animations.find((c) => words.some((w) => c.name.toLowerCase().includes(w)))
+    for (const [k, cl] of Object.entries({ idle: find('idle'), run: find('run') || find('walk') })) if (cl) dAiActs[k] = dAiMixer.clipAction(cl)
+    if (dAiActs.idle) dAiActs.idle.play()
+  }
+  let dAiCur = dAiActs.idle
+
+  const dViews = new Map()
+  const dWorkers = new Map()
+  const dTanks = new Map()
+  const dPiles = []   // { i, M, row, map, core, laid }
+  const dFlyers = []
+  const dDebris = []
+  const dMadePops = []   // { x, y, z, text, col, t }
+  let dTime = 0
+  const dSize = new THREE.Vector2()
+  const dProj = V()
+
+  function clearDemo() {
+    for (const [, v] of dViews) { dScene.remove(v.g); if (v.tex) v.tex.dispose() }
+    dViews.clear()
+    for (const [, wv] of dWorkers) { dScene.remove(wv.pivot); if (wv.bar) { dScene.remove(wv.bar.g); wv.bar.fill.material.dispose() } }
+    dWorkers.clear()
+    for (const [, tv] of dTanks) dScene.remove(tv.g)
+    dTanks.clear()
+    for (const p of dPiles) {
+      for (const m of p.row) { dScene.remove(m); m.dispose() }
+      dScene.remove(p.core); p.core.geometry.dispose(); p.core.material.map.dispose(); p.core.material.dispose()
+    }
+    dPiles.length = 0
+    dFlyers.length = 0
+    dDebris.length = 0
+    dMadePops.length = 0
+    dCharge.visible = false
+    for (const o of dDealerNpcs) o.npc.visible = false
+    dMysticGroup.visible = false
+    dAiStallGroup.visible = false
+    dAiNpc.visible = false
+  }
+
+  function layoutDemoPile(p) {
+    const M = p.M
+    const s = M.remaining > 0 ? M.curR / M.r : 0
+    p.laid = s
+    const R = M.r * s; const H = M.h * s
+    for (let j = 0; j < M.vn; j++) {
+      if (!M.alive[j]) { p.row[M.types[j]].setMatrixAt(p.map[j], ZERO); continue }
+      tmpE.set(M.rot[j * 3], M.rot[j * 3 + 1], M.rot[j * 3 + 2]); tmpQ.setFromEuler(tmpE)
+      tmpS.setScalar(M.scale[j]); tmpP.set(M.x + M.upos[j * 3] * R, M.upos[j * 3 + 1] * H + M.lift[j], M.z + M.upos[j * 3 + 2] * R)
+      tmpM.compose(tmpP, tmpQ, tmpS)
+      p.row[M.types[j]].setMatrixAt(p.map[j], tmpM)
+    }
+    for (const m of p.row) { m.instanceMatrix.needsUpdate = true; m.visible = M.remaining > 0 }
+    p.core.scale.set(Math.max(0.01, R * 0.97), Math.max(0.1, H * 0.93), Math.max(0.01, R * 0.97))
+    p.core.visible = M.remaining > 0
+  }
+
+  function attachDemo(demo) {
+    clearDemo()
+    const dsim = demo.sim
+    if (demo.showMountains) {
+      for (const M of dsim.mountains) {
+        if (!M.unlocked) continue
+        const counts = new Array(JUNK_TYPES).fill(0)
+        for (let j = 0; j < M.vn; j++) counts[M.types[j]]++
+        const row = counts.map((n, t) => {
+          const m = new THREE.InstancedMesh(geos[t], itemMats[t], Math.max(1, n))
+          m.frustumCulled = false
+          dScene.add(m)
+          return m
+        })
+        const cur = new Array(JUNK_TYPES).fill(0)
+        const map = new Int32Array(M.vn)
+        for (let j = 0; j < M.vn; j++) {
+          const t = M.types[j]; const idx = cur[t]++
+          map[j] = idx
+          row[t].setMatrixAt(idx, ZERO)
+          const sh = shadeOf(j)
+          row[t].setColorAt(idx, tA.setRGB(sh, sh * 0.985, sh * 0.95))
+        }
+        for (const m of row) if (m.instanceColor) m.instanceColor.needsUpdate = true
+        const tex = moundTex.clone(); tex.needsUpdate = true; tex.repeat.set(M.r / 3.4, M.r / 3.4)
+        const core = new THREE.Mesh(moundGeometry(M), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.82, metalness: 0.15, color: '#6a655e' }))
+        core.position.set(M.x, 0, M.z)
+        dScene.add(core)
+        const p = { i: M.i, M, row, map, core, laid: -1 }
+        layoutDemoPile(p)
+        dPiles.push(p)
+      }
+    }
+    dDealerNpcs.forEach((o, m) => { o.npc.visible = !!(demo.showAllDealers || (demo.showDealers && m === 1)) })
+    dMysticGroup.visible = !!demo.showMystic
+    dAiStallGroup.visible = !!demo.showAiStall
+    dAiNpc.visible = !!demo.showAiBot
+    for (const d of dsim.devs) {
+      if (d.kind === 'dealer' && !(demo.showAllDealers || (demo.showDealers && d.mat === 1))) continue
+      const v = makeView(d, dScene, true)
+      v.pop = 1
+      dViews.set(d.id, v)
+    }
+    demo.dirtyAttach = false
+  }
+
+  function dPuff(x, y, z, color = '#d8cdb8', n = 5, spread = 1) {
+    for (let i = 0; i < n; i++) dSmoke.spawn(x + (Math.random() - 0.5) * 0.4, y, z + (Math.random() - 0.5) * 0.4, (Math.random() - 0.5) * 2 * spread, Math.random() * 1.5 + 0.4, (Math.random() - 0.5) * 2 * spread, 0.5 + Math.random() * 0.4, 0.25, 0.7, color, color, 0.5, 0, 2.5)
+  }
+  function dSparkle(x, y, z, color = '#ffd166', n = 8, speed = 3) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * 6.28; const u = Math.random()
+      dSparks.spawn(x, y, z, Math.cos(a) * speed * u, 1.5 + Math.random() * speed, Math.sin(a) * speed * u, 0.45 + Math.random() * 0.3, 0.22, 0.02, color, color, 0.9, 7, 1)
+    }
+  }
+
+  function renderDemo(targetCanvas, demo, labelFn, dt) {
+    if (!targetCanvas || !demo) return
+    const cw = targetCanvas.clientWidth; const ch = targetCanvas.clientHeight
+    if (cw < 10 || ch < 10) return
+    if (demo.dirtyAttach) attachDemo(demo)
+    const dsim = demo.sim
+    dTime += dt
+    for (const m of dDyn) m.count = 0
+
+    // Handle demo sim events for flyers & particles
+    for (const e of dsim.events) {
+      if (e.type === 'pick') {
+        const p = dPiles.find((q) => q.i === e.m)
+        if (p) {
+          const s = p.laid > 0 ? p.laid : 1
+          const M = p.M
+          if (e.idx >= 0) {
+            from.set(M.x + M.upos[e.idx * 3] * M.r * s, M.upos[e.idx * 3 + 1] * M.h * s + M.lift[e.idx], M.z + M.upos[e.idx * 3 + 2] * M.r * s)
+            if (e.gone !== false) { p.row[M.types[e.idx]].setMatrixAt(p.map[e.idx], ZERO); p.row[M.types[e.idx]].instanceMatrix.needsUpdate = true }
+          } else from.set(M.x, M.h * s + 0.5, M.z)
+          if (e.crane) {
+            const v = dViews.get(e.by.id)
+            if (v && dFlyers.length < 120) dFlyers.push({ type: e.item, fx: from.x, fy: from.y, fz: from.z, target: () => clawPoint(e.by, v, tmpP), t: 0, dur: 0.4, h: 1.2, rot: Math.random() * 6 })
+          } else if (dFlyers.length < 120) {
+            dFlyers.push({ type: e.item, fx: from.x, fy: from.y, fz: from.z, target: () => tmpP.set(e.by.x, 0.5, e.by.z), t: 0, dur: 0.3, h: 0.7, rot: Math.random() * 6 })
+          }
+        }
+      } else if (e.type === 'give') {
+        const T = e.node
+        if (dFlyers.length < 120) dFlyers.push({ type: e.item, fx: e.fx, fy: e.fy, fz: e.fz, target: () => dropPoint(T, tmpP, 0), t: 0, dur: 0.3, h: 1.2, rot: Math.random() * 6 })
+      } else if (e.type === 'shot') {
+        const d = e.from; const T = e.node; const v = dViews.get(d.id)
+        if (v) v.kick = 1
+        const mx = d.x + Math.sin(d.dir) * 1.3; const mz = d.z + Math.cos(d.dir) * 1.3
+        const dist = Math.hypot(T.ix - d.x, T.iz - d.z)
+        if (dFlyers.length < 140) dFlyers.push({ type: e.item, fx: mx, fy: 2.5, fz: mz, target: () => dropPoint(T, tmpP, 0), t: 0, dur: e.dur, h: 5 + dist * 0.22 + (e.n || 0) * 0.7, rot: Math.random() * 6, trail: !e.n })
+        if (!e.n) { dPuff(mx, 2.6, mz, '#efe6d2', 6, 1.6); dSparkle(mx, 2.6, mz, '#ffd166', 5, 2.2) }
+      } else if (e.type === 'extract') {
+        const H = e.from
+        if (dFlyers.length < 120) dFlyers.push({ type: e.item, fx: H.x, fy: 2.4, fz: H.z, target: () => tmpP.set(e.node.x, 1.4, e.node.z), t: 0, dur: 0.35, h: 1.2, rot: Math.random() * 6 })
+      } else if (e.type === 'processed') {
+        const pv = dViews.get(e.node.id)
+        if (pv) pv.kick = 0.3
+        if (e.node.kind !== 'dealer') {
+          dPuff(e.node.x, 2.2, e.node.z, '#b9b2a6', 2)
+          for (let m = 0; m < NM; m++) if (e.y[m]) dSparkle(e.node.x, 1.7, e.node.z + 0.7, MAT_COLORS[m], 3, 2.2)
+          if (e.good >= 4) dSparkle(e.node.x, 2.0, e.node.z + 0.7, '#ffd166', 7, 2.8)
+        }
+      } else if (e.type === 'crafted') {
+        dSparkle(e.node.x, 2.4, e.node.z, devColor(e.node), 8, 2.5)
+        dPuff(e.node.x, 2.2, e.node.z, '#efe6d2', 3, 1)
+      } else if (e.type === 'disposed') {
+        dPuff(e.node.x, 2.6, e.node.z, '#4a3c34', 4, 0.8)
+      } else if (e.type === 'blast') {
+        const p = dPiles.find((q) => q.i === e.m)
+        if (p) {
+          const M = p.M; const s = p.laid > 0 ? p.laid : 1
+          e.idxs.forEach((j, k) => {
+            if (k % 3 === 0 && dDebris.length < 120) {
+              const fx = M.x + M.upos[j * 3] * M.r * s; const fy = M.upos[j * 3 + 1] * M.h * s + M.lift[j]; const fz = M.z + M.upos[j * 3 + 2] * M.r * s
+              const px = fx - M.x; const pz = fz - M.z; const dl = Math.hypot(px, pz) || 0.1; const sp = 6 + Math.random() * 9
+              dDebris.push({ type: M.types[j], x: fx, y: fy, z: fz, vx: (px / dl) * sp, vy: 8 + Math.random() * 11, vz: (pz / dl) * sp, rx: Math.random() * 6, ry: Math.random() * 6, life: 3, s: M.scale[j] * 0.8 })
+            }
+            p.row[M.types[j]].setMatrixAt(p.map[j], ZERO)
+          })
+          for (const m of p.row) m.instanceMatrix.needsUpdate = true
+        }
+        dSparkle(e.x, 2.2, e.z, '#ff8a30', 36, 9)
+        dPuff(e.x, 1.5, e.z, '#5a4038', 22, 3.5)
+      } else if (e.type === 'workerDrop') {
+        if (dFlyers.length < 120) dFlyers.push({ type: e.item, fx: e.fx, fy: 1.1, fz: e.fz, target: () => dropPoint(e.node, tmpP, 0), t: 0, dur: 0.28, h: 1.1, rot: Math.random() * 6 })
+      } else if (e.type === 'workerPromote') {
+        const wv = e.w && dWorkers.get(e.w.id)
+        if (wv) wv.promoT = 2.0
+        dSparkle(e.x, 1.7, e.z, '#ffd166', 36, 6.5)
+        dSparkle(e.x, 1.7, e.z, '#ff85d0', 22, 5.5)
+        dMadePops.push({ x: e.x, y: 2.9, z: e.z, text: `✨ Lv${e.lv} UP!`, col: '#ffd166', t: 0 })
+      } else if (e.type === 'workerRobo') {
+        dSparkle(e.x, 1.6, e.z, '#42d4f4', 36, 6)
+        dMadePops.push({ x: e.x, y: 2.9, z: e.z, text: '🤖 永続化!', col: '#7ceeff', t: 0 })
+      } else if (e.type === 'aiGen') {
+        const col = e.rare === 'bp' ? '#ff85d0' : e.rare === 'core' ? '#ffd166' : e.rare === 'medal' ? '#42d4f4' : '#c77dff'
+        dSparkle(e.x, 2.0, e.z, col, e.rare ? 12 : 4, e.rare ? 3.5 : 1.8)
+        if (e.made && e.made.length && dMadePops.length < 24) {
+          const ico = { mats: '🧱', omoi: '✦', good4: '⚙', good5: '▦', good6: '🔥', good7: '◆', ai: '♥', bp: '📜', medal: '🏅' }
+          const txt = e.made.map((m) => `${ico[m.k] || '★'}+${m.n}`).join(' ')
+          dMadePops.push({ x: e.x, y: 2.8, z: e.z, text: txt, col, t: 0 })
+        }
+      } else if (e.type === 'tankBlast') {
+        const p = dPiles.find((q) => q.i === e.m)
+        if (p) {
+          e.idxs.forEach((j) => p.row[p.M.types[j]].setMatrixAt(p.map[j], ZERO))
+          for (const m of p.row) m.instanceMatrix.needsUpdate = true
+        }
+        dSparkle(e.x, 2.0, e.z, '#ff6a1e', 24, 7)
+        dPuff(e.x, 1.4, e.z, '#5a4038', 12, 2.5)
+      }
+    }
+    dsim.events.length = 0
+
+    // Sync new dynamically-built devices in demo (e.g. shopkeeper auto-build in allyHaul_2)
+    for (const [id, v] of dViews) if (!dsim.byId.has(id)) { dScene.remove(v.g); if (v.tex) v.tex.dispose(); dViews.delete(id) }
+    for (const d of dsim.devs) {
+      if (d.kind === 'dealer' || dViews.has(d.id)) continue
+      const v = makeView(d, dScene, true); v.pop = 1; dViews.set(d.id, v)
+    }
+
+    for (const p of dPiles) {
+      const s = p.M.remaining > 0 ? p.M.curR / p.M.r : 0
+      if (Math.abs(s - p.laid) > 0.02) layoutDemoPile(p)
+    }
+
+    for (const o of dDealerNpcs) if (o.npc.visible) o.mx.update(dt)
+    if (dMysticGroup.visible) { dMysticMixer.update(dt); dMysticRing.rotation.z += dt * 1.1 }
+    if (dAiNpc.visible && dsim.aiBot) {
+      const A = dsim.aiBot
+      dAiNpc.position.set(A.x, 0, A.z); dAiNpc.rotation.y = A.dir || 0
+      const next = (A.moving ? dAiActs.run : dAiActs.idle) || dAiActs.idle
+      if (next && next !== dAiCur) { next.reset().play(); if (dAiCur) dAiCur.crossFadeTo(next, 0.14, false); dAiCur = next }
+      dAiMixer.update(dt)
+      for (let i = 0; i < Math.min(6, A.cargo.length); i++) dDynPush(A.cargo[i], A.x - Math.sin(A.dir) * 0.3, 1.0 + i * 0.24, A.z - Math.cos(A.dir) * 0.3, 0, i * 1.3, 0, 0.6)
+    }
+    // Demo workers + shift gauges
+    if (dsim.workers) {
+      const aliveW = new Set(dsim.workers.map((w) => w.id))
+      for (const [id, wv] of dWorkers) if (!aliveW.has(id)) { dScene.remove(wv.pivot); if (wv.bar) { dScene.remove(wv.bar.g); wv.bar.fill.material.dispose() } dWorkers.delete(id) }
+      for (const w of dsim.workers) {
+        let wv = dWorkers.get(w.id)
+        if (!wv) { wv = makeWorkerView(w, dScene); dWorkers.set(w.id, wv) }
+        let hopY = 0; let promoSc = 1
+        if (wv.promoT > 0) {
+          wv.promoT = Math.max(0, wv.promoT - dt)
+          hopY = Math.abs(Math.sin(wv.promoT * 9)) * Math.min(1.2, wv.promoT * 0.8)
+          promoSc = 1 + Math.min(0.35, wv.promoT * 0.22)
+        }
+        wv.pivot.position.set(w.x, hopY, w.z)
+        wv.yaw = lerpAngle(wv.yaw, w.dir || 0, Math.min(1, dt * 12))
+        wv.pivot.rotation.y = wv.yaw
+        wv.pivot.scale.setScalar((0.84 + Math.min(9, w.lv - 1) * 0.025) * promoSc)
+        wv.play(w.moving ? 'run' : 'idle', w.moving ? Math.min(2.4, 1.3 + (w.lv - 1) * 0.12) : 1)
+        wv.ringM.rotation.z += dt * (w.robo ? 3.2 : w.lv >= 6 ? 2.2 : 1.0)
+        wv.ringM.material.color.set(w.robo ? '#42d4f4' : w.lv >= 6 ? '#d68cff' : w.shop < 3 ? MAT_COLORS[w.shop] : w.shop === 4 ? '#42d4f4' : '#7ceeff')
+        wv.orb.visible = w.shop >= 3 || !!w.robo
+        wv.orb.position.y = 2.05 + Math.sin(dTime * 4.5 + w.id) * 0.12
+        const timed = !w.robo && Number.isFinite(w.life)
+        wv.bar.g.visible = timed
+        if (timed) {
+          const fr = Math.max(0, Math.min(1, w.life / (w.maxLife || 45)))
+          wv.bar.g.position.set(w.x, hopY + 2.55, w.z); wv.bar.g.quaternion.copy(dCam.quaternion)
+          wv.bar.fill.scale.x = Math.max(0.001, fr); wv.bar.fill.position.x = -(1 - fr) * 0.58
+          wv.bar.fill.material.color.set(fr > 0.5 ? WBAR_COL.ok : fr > 0.25 ? WBAR_COL.mid : WBAR_COL.low)
+        }
+        if (w.cargo && w.cargo.length) {
+          for (let i = 0; i < Math.min(5, w.cargo.length); i++) dDynPush(w.cargo[i], w.x + Math.sin(w.dir) * 0.45, 0.95 + i * 0.24, w.z + Math.cos(w.dir) * 0.45, 0, i * 1.4, 0, 0.56)
+        }
+        wv.mixer.update(dt)
+      }
+    }
+    if (dsim.tanks) {
+      for (const tk of dsim.tanks) {
+        let tv = dTanks.get(tk.id)
+        if (!tv) { tv = makeTankView(tk, dScene); dTanks.set(tk.id, tv) }
+        tv.g.position.set(tk.x, 0, tk.z)
+        tv.yaw = lerpAngle(tv.yaw, tk.dir || 0, Math.min(1, dt * 6)); tv.hull.rotation.y = tv.yaw
+        tv.tyaw = lerpAngle(tv.tyaw, tk.turret || 0, Math.min(1, dt * 8)); tv.turret.rotation.y = tv.tyaw
+        tv.core.rotation.y += dt * 3.5; tv.ringM.rotation.z -= dt * 1.4
+      }
+    }
+    const b0 = dsim.blasts[0]
+    dCharge.visible = !!b0
+    if (b0) { dCharge.position.set(b0.x, 0, b0.z); dCharge.scale.setScalar(1 + 0.12 * Math.sin(dTime * (b0.t > 1 ? 12 : 30))) }
+
+    for (const d of dsim.devs) {
+      const v = dViews.get(d.id)
+      if (!v) continue
+      v.kick = Math.max(0, v.kick - dt * 3)
+      const S = SPEC[d.kind]
+      if (d.proc) {
+        const j = d.kind === 'dealer' ? 0 : v.kick * 0.1
+        const b0s = v.base || 1
+        v.body.scale.set(b0s * (1 + j * Math.sin(dTime * 60)), b0s * (1 - j * Math.sin(dTime * 60)), b0s * (1 + j * Math.sin(dTime * 60)))
+        if (d.dispose && d.buf.length && Math.random() < dt * 8) dSmoke.spawn(d.x + 0.3, 2.8, d.z - 0.2, (Math.random() - 0.5) * 0.4, 1.4, (Math.random() - 0.5) * 0.4, 1.6, 0.5, 1.5, '#3a2c2c', '#6a5a52', 0.55, -0.2, 0.4)
+        if (d.kind === 'furnace' && d.buf.length && Math.random() < dt * 14) dSmoke.spawn(d.x + 0.9, 4.4, d.z - 0.3, (Math.random() - 0.5) * 0.4, 1.6, (Math.random() - 0.5) * 0.4, 1.8, 0.5, 1.5, '#6a625c', '#9a928a', 0.45, -0.2, 0.4)
+        for (let i = 0; i < Math.min(8, d.buf.length); i++) { dropPoint(d, tmpP, i); dDynPush(d.buf[i], tmpP.x, tmpP.y, tmpP.z, 0, i * 1.9, 0, 0.7) }
+      } else if (d.mach) {
+        const sh = d.crafting ? 0.03 * Math.sin(dTime * 26) : 0
+        v.body.scale.set(1 + sh, 1 - sh, 1 + sh)
+        for (let i = 0; i < Math.min(8, d.buf.length); i++) { dropPoint(d, tmpP, i); dDynPush(d.buf[i], tmpP.x, tmpP.y, tmpP.z, 0, i * 1.9, 0, 0.7) }
+        for (let i = 0; i < Math.min(4, d.obuf.length); i++) dDynPush(d.obuf[i], d.x + (i - 1.5) * 0.55, 2.7, d.z - 0.9, 0, dTime * 1.5 + i, 0, 0.8)
+        if (d.crafting && Math.random() < dt * 10) dSparks.spawn(d.x + (Math.random() - 0.5) * 1.2, 1.6, d.z - 0.2, (Math.random() - 0.5), 1.5, (Math.random() - 0.5), 0.5, 0.18, 0.02, '#ffe9a0', devColor(d), 0.9, 4, 0.5)
+      } else if (S.mover) {
+        const c = d.v
+        v.dir = lerpAngle(v.dir, c.dir, Math.min(1, dt * 8))
+        const flying = S.fly && c.state !== 'idle'
+        const wantY = S.fly ? (c.state === 'idle' ? 0.05 : c.state === 'unload' || c.state === 'load' ? 2.4 : 4.8) : 0
+        v.y += (wantY - v.y) * Math.min(1, dt * 4)
+        const bob = S.fly ? (flying ? Math.sin(dTime * 5 + d.id) * 0.12 : 0) : c.state === 'idle' ? 0 : Math.abs(Math.sin(dTime * 14 + d.id)) * 0.04
+        v.body.position.set(c.x, v.y + bob, c.z); v.body.rotation.y = v.dir
+        if (S.fly) v.body.rotation.x = c.state === 'toSrc' || c.state === 'toDst' || c.state === 'back' ? 0.18 : 0
+        v.body.scale.setScalar(v.base || 1)
+        if (v.stripe) v.stripe.material.color.set(d.to === AUTO ? '#ffd166' : matColor(d))
+        for (let i = 0; i < Math.min(12, d.buf.length); i++) { dropPoint(d, tmpP, i); dDynPush(d.buf[i], tmpP.x, tmpP.y, tmpP.z, 0, i * 1.7, 0, 0.72) }
+        const cs = Math.cos(c.dir); const sn = Math.sin(c.dir); const k = v.base || 1
+        const cn = Math.min(S.fly ? 4 : d.kind === 'autoCarrier' ? 10 : 6, c.cargo.length)
+        for (let i = 0; i < cn; i++) {
+          const lx = ((i % 2) - 0.5) * 0.45 * k; const lz = S.fly ? 0 : ((Math.floor(i / 2) % 3) - 1) * 0.45 * k - 0.1
+          dDynPush(c.cargo[i], c.x + lx * cs + lz * sn, (S.fly ? v.y + 0.25 + Math.floor(i / 2) * 0.2 : 0.95 * k + Math.floor(i / 6) * 0.3) + bob, c.z - lx * sn + lz * cs, 0, i * 2.1 + c.dir, 0, S.fly ? 0.5 : 0.66)
+        }
+      } else if (isBelt(d)) {
+        if (d.moving) v.tex.offset.x -= dt * SPEC[d.kind].speed * dsim.boost / 1.1
+        v.funnel.visible = !d.from
+        const ux = (d.x2 - d.x) / d.len; const uz = (d.z2 - d.z) / d.len
+        for (let i = 0; i < d.items.length; i++) { const it = d.items[i]; dDynPush(it.t, d.x + ux * it.d, 0.78, d.z + uz * it.d, 0.3, i * 1.3 + it.d, 0, 0.62) }
+        for (let i = 0; i < d.buf.length; i++) dDynPush(d.buf[i], d.x + 0.2, 0.95 + i * 0.2, d.z, 0, i * 1.7, 0, 0.6)
+      } else if (S.mobile) {
+        v.dir = lerpAngle(v.dir, d.dir, Math.min(1, dt * 8))
+        if (d.st === 'suck') v.spin += dt * 5
+        v.body.position.set(d.x, 0, d.z); v.body.rotation.y = v.dir + Math.sin(v.spin) * 0.5
+        v.body.scale.setScalar(v.base || 1)
+      } else if (isCrane(d)) {
+        const T = dsim.byId.get(d.to)
+        const yawM = d.dir; const yawT = T ? Math.atan2(T.ix - d.x, T.iz - d.z) : yawM
+        const a = d.aim * d.aim * (3 - 2 * d.aim)
+        v.dir = lerpAngle(yawM, yawT, a)
+        v.dip = d.st === 'grab' ? Math.sin(clamp01(1 - d.t / 0.45) * Math.PI) : 0
+        v.body.rotation.y = v.dir; v.body.children[0].rotation.x = v.dip * 0.2
+        v.body.scale.setScalar(v.base)
+        clawPoint(d, v, claw)
+        for (let i = 0; i < d.hold.length; i++) dDynPush(d.hold[i], claw.x + ((i % 3) - 1) * 0.3, claw.y - Math.floor(i / 3) * 0.28, claw.z + ((i % 2) - 0.5) * 0.3, i, i * 1.7, 0, 0.7)
+      } else if (isCannon(d)) {
+        const T = dsim.byId.get(d.to)
+        if (T) d.dir = Math.atan2(T.ix - d.x, T.iz - d.z)
+        v.dir = lerpAngle(v.dir, d.dir, Math.min(1, dt * 6))
+        v.body.rotation.y = v.dir
+        v.body.scale.set(v.base * (1 + v.kick * 0.08), v.base * (1 - v.kick * 0.1), v.base * (1 - v.kick * 0.12))
+      } else if (isHopper(d)) {
+        v.body.scale.setScalar(v.base)
+        for (let i = 0; i < Math.min(12, d.buf.length); i++) { dropPoint(d, tmpP, i); dDynPush(d.buf[i], tmpP.x, tmpP.y, tmpP.z, i, i * 1.7, 0, 0.66) }
+        if (d.reason === 'clogged' && Math.random() < dt * 7) dSmoke.spawn(d.x + (Math.random() - 0.5), 2.6, d.z + (Math.random() - 0.5), 0, 1.3, 0, 1.4, 0.45, 1.3, '#2b2620', '#4a4036', 0.65, -0.2, 0.5)
+      } else if (d.kind === 'extractor') {
+        const pump = d.reason === 'working' ? Math.sin(dTime * 9) * 0.05 : 0
+        v.body.scale.set(v.base, v.base * (1 + pump), v.base)
+        for (let i = 0; i < Math.min(6, d.buf.length); i++) dDynPush(d.buf[i], d.x + ((i % 3) - 1) * 0.4, 0.3 + Math.floor(i / 3) * 0.4, d.z + 1.2, 0, i * 1.3, 0, 0.62)
+      }
+      if (v.zone) {
+        v.zone.rotation.z += dt * 0.25
+        if (!d.proc) v.zone.material.color.set(matColor(d))
+      }
+      if (d.cursed) {
+        if (!v.aura) {
+          const ar = isBelt(d) ? 1.4 : Math.max(1.8, (SPEC[d.kind].r || 1.4) * 1.35)
+          v.aura = auraRing(ar); v.aura.renderOrder = 6; v.g.add(v.aura)
+        }
+        const ax = isBelt(d) ? (d.x + d.x2) / 2 : d.v ? d.v.x : d.x
+        const az = isBelt(d) ? (d.z + d.z2) / 2 : d.v ? d.v.z : d.z
+        v.aura.visible = true; v.aura.position.set(ax, 0.065, az); v.aura.rotation.z += dt * 1.6
+        v.aura.scale.setScalar(1 + 0.08 * Math.sin(dTime * 5 + d.id))
+        if (Math.random() < dt * 9) dSparks.spawn(ax + (Math.random() - 0.5) * 1.8, 0.5 + Math.random() * 0.8, az + (Math.random() - 0.5) * 1.8, 0, 2.0 + Math.random(), 0, 0.7, 0.28, 0.04, '#e0aaff', '#7b2cbf', 0.9, 0, 0)
+      } else if (v.aura) v.aura.visible = false
+    }
+
+    for (let i = dFlyers.length - 1; i >= 0; i--) {
+      const f = dFlyers[i]
+      f.t += dt / f.dur
+      if (f.t >= 1) { dFlyers.splice(i, 1); continue }
+      const to = f.target()
+      const tt = f.trail ? f.t : f.t * f.t * (3 - 2 * f.t)
+      const x = f.fx + (to.x - f.fx) * tt; const y = f.fy + (to.y - f.fy) * tt + Math.sin(f.t * Math.PI) * f.h; const z = f.fz + (to.z - f.fz) * tt
+      dDynPush(f.type, x, y, z, f.rot + f.t * 6, f.rot * 2 + f.t * 4, 0, f.trail ? 0.9 : 1 - f.t * 0.35)
+      if (f.trail && Math.random() < dt * 22) dSmoke.spawn(x, y, z, 0, 0.2, 0, 0.5, 0.3, 0.6, '#efe6d2', '#d8cdb8', 0.4, 0, 1)
+    }
+    for (let i = dDebris.length - 1; i >= 0; i--) {
+      const b = dDebris[i]
+      b.life -= dt
+      if (b.life <= 0) { dDebris.splice(i, 1); continue }
+      b.vy -= 22 * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt
+      if (b.y < 0.15) { b.y = 0.15; b.vy = -b.vy * 0.35; b.vx *= 0.6; b.vz *= 0.6 }
+      dDynPush(b.type, b.x, b.y, b.z, b.rx + dTime * 5, b.ry + dTime * 4, 0, b.s * Math.min(1, b.life))
+    }
+    for (const m of dDyn) m.instanceMatrix.needsUpdate = true
+    dSmoke.update(dt); dSparks.update(dt)
+
+    // Render into a sub-viewport of the shared WebGLRenderer and copy to targetCanvas
+    renderer.getSize(dSize)
+    const vw = Math.min(dSize.x, cw)
+    const vh = Math.min(dSize.y, ch)
+    dCam.aspect = cw / ch
+    dCam.position.set(...demo.cam.pos)
+    dCam.lookAt(...demo.cam.look)
+    dCam.updateProjectionMatrix()
+    dCam.updateMatrixWorld()
+
+    const pr = renderer.getPixelRatio()
+    renderer.setViewport(0, 0, vw, vh)
+    renderer.setScissor(0, 0, vw, vh)
+    renderer.setScissorTest(true)
+    renderer.render(dScene, dCam)
+    renderer.setScissorTest(false)
+    renderer.setViewport(0, 0, dSize.x, dSize.y)
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    const tw = Math.round(cw * dpr); const th = Math.round(ch * dpr)
+    if (targetCanvas.width !== tw || targetCanvas.height !== th) { targetCanvas.width = tw; targetCanvas.height = th }
+    const g2 = targetCanvas.getContext('2d')
+    const sw = Math.round(vw * pr); const sh = Math.round(vh * pr)
+    g2.drawImage(renderer.domElement, 0, renderer.domElement.height - sh, sw, sh, 0, 0, tw, th)
+
+    // Draw crisp game-style 3D labels & floating made-icons on top of the live 3D render
+    if (labelFn) {
+      g2.save()
+      g2.scale(dpr, dpr)
+      for (let i = dMadePops.length - 1; i >= 0; i--) {
+        const P = dMadePops[i]
+        P.t += dt
+        if (P.t > 1.35) { dMadePops.splice(i, 1); continue }
+        dProj.set(P.x, P.y + P.t * 1.3, P.z).project(dCam)
+        if (dProj.z > 1 || dProj.z < -1) continue
+        const sx = (dProj.x * 0.5 + 0.5) * cw; const sy = (-dProj.y * 0.5 + 0.5) * ch
+        g2.save()
+        g2.globalAlpha = Math.max(0, 1 - P.t / 1.35)
+        g2.font = '800 14px "Dela Gothic One", "M PLUS Rounded 1c", sans-serif'
+        const mw = g2.measureText(P.text).width
+        g2.beginPath(); g2.roundRect(sx - mw / 2 - 8, sy - 13, mw + 16, 24, 8)
+        g2.fillStyle = 'rgba(34, 48, 58, 0.92)'; g2.fill()
+        g2.lineWidth = 2; g2.strokeStyle = P.col; g2.stroke()
+        g2.fillStyle = '#ffffff'; g2.textAlign = 'center'; g2.textBaseline = 'middle'
+        g2.fillText(P.text, sx, sy - 0.5)
+        g2.restore()
+      }
+      if (demo.labels && demo.labels.length) {
+        for (const L of demo.labels) {
+          dProj.set(L.x, L.y, L.z).project(dCam)
+          if (dProj.z > 1 || dProj.z < -1) continue
+          const sx = Math.min(cw - 76, Math.max(76, (dProj.x * 0.5 + 0.5) * cw))
+          const sy = Math.min(ch - 14, Math.max(30, (-dProj.y * 0.5 + 0.5) * ch))
+          const txt = labelFn(L.key)
+          const alarm = L.cls === 'alarm'
+          const psi = L.cls === 'psi'
+          const em = L.cls === 'em'
+          const pulse = alarm || psi ? 1 + 0.05 * Math.sin(dTime * 7) : 1
+          g2.save()
+          g2.translate(sx, sy)
+          g2.scale(pulse, pulse)
+          g2.font = alarm ? '400 17px "Dela Gothic One", sans-serif' : em || psi ? '800 14px "M PLUS Rounded 1c", sans-serif' : '700 12.5px "M PLUS Rounded 1c", sans-serif'
+          const mw = g2.measureText(txt).width
+          const pw = mw + (alarm ? 26 : 18)
+          const ph = alarm ? 32 : 24
+          const rx = -pw / 2; const ry = -ph
+          g2.beginPath()
+          g2.roundRect(rx, ry, pw, ph, alarm ? 10 : 8)
+          g2.fillStyle = alarm ? '#e5484d' : psi ? '#6a1bb8' : em ? '#ffd166' : 'rgba(34, 48, 58, 0.9)'
+          g2.fill()
+          g2.lineWidth = alarm ? 3 : 2.2
+          g2.strokeStyle = psi ? '#e0aaff' : '#22303a'
+          g2.stroke()
+          g2.fillStyle = alarm || psi ? '#ffffff' : em ? '#22303a' : '#f4ead2'
+          g2.textAlign = 'center'
+          g2.textBaseline = 'middle'
+          g2.fillText(txt, 0, ry + ph / 2 + 0.5)
+          g2.restore()
+        }
+      }
+      g2.restore()
+    }
+  }
+
   return {
     lowerQuality,
     renderer, scene, camera, cam, player, dealers, models, attach, update, handleEvent, resize, toScreen, groundAt, setGhost,
+    renderDemo, clearDemo,
     explodeMountain, explosion, sparkle, puff, ring,
     render: () => renderer.render(scene, camera),
     setTod: (p) => { todTarget = p },

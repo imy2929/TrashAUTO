@@ -286,3 +286,55 @@ export const RESEARCH = {
   floorStep: 2,    // owner, 2026-12-01: the factory floor grows 2 m east and 2 m west per research level (60 m -> 120 m wide at Lv 15)
   costFor: (lv) => Math.round(30 * Math.pow(1.4, lv)),
 }
+
+/**
+ * First-time usage guide key for a build id / device kind.
+ * Early simple items (carrier, vacuum, boots, pack2, turbo) return null.
+ * Related groups share a single guide:
+ * - decS / decC / decP -> 'dec'
+ * - decL / extractor / disposer -> 'oil' (3-page visual guide)
+ * - press / assembler / depot -> 'factory' (production line guide)
+ */
+export function guideKeyOf(id) {
+  if (!id) return null
+  if (id === 'decS' || id === 'decC' || id === 'decP') return 'dec'
+  if (id === 'decL' || id === 'extractor' || id === 'disposer') return 'oil'
+  if (id === 'press' || id === 'assembler' || id === 'depot') return 'factory'
+  if (id === 'carrier' || id === 'vacuum' || id === 'boots' || id === 'boots2' || id === 'pack2' || id === 'turbo' || id === 'dealer') return null
+  return GUIDE_DEF[id] ? id : null
+}
+
+/** Guide key for Loop 3 part-time worker shops (0..2 Silver/Copper/Plastic, 3 Curse, 4 AI). */
+export function allyGuideKeyOf(shopIdx) {
+  if (shopIdx === 0 || shopIdx === 1 || shopIdx === 2) return 'allyHaul'
+  if (shopIdx === 3) return 'allyCurse'
+  if (shopIdx === 4) return 'allyAi'
+  return null
+}
+
+/** Metadata for each 3D live-preview usage guide popup (scenes in demo.js, text in i18n.js). */
+export const GUIDE_DEF = {
+  dec:         { floor: true,  large: false, em: true,  pages: ['dec'] },
+  robovac:     { floor: false, large: false, em: false, pages: ['robovac'] },
+  belt:        { floor: false, large: false, em: false, pages: ['belt'] },
+  hopper:      { floor: false, large: false, em: false, pages: ['hopper'] },
+  crane:       { floor: false, large: false, em: false, pages: ['crane'] },
+  cannon:      { floor: false, large: false, em: false, pages: ['cannon'] },
+  blast:       { floor: false, large: false, em: false, pages: ['blast'] },
+  autoCarrier: { floor: false, large: false, em: false, pages: ['autoCarrier'] },
+  oil:         { floor: false, large: true,  em: false, pages: ['oil_1', 'oil_2', 'oil_3'] },
+  factory:     { floor: true,  large: true,  em: true,  pages: ['factory'] },
+  drone:       { floor: false, large: false, em: false, pages: ['drone'] },
+  hopper2:     { floor: false, large: false, em: false, pages: ['hopper2'] },
+  belt2:       { floor: false, large: false, em: false, pages: ['belt2'] },
+  bigCrane:    { floor: false, large: false, em: false, pages: ['bigCrane'] },
+  longCannon:  { floor: false, large: false, em: false, pages: ['longCannon'] },
+  omniVac:     { floor: false, large: false, em: false, pages: ['omniVac'] },
+  furnace:     { floor: true,  large: false, em: true,  pages: ['furnace'] },
+  hyperCrane:  { floor: false, large: false, em: false, pages: ['hyperCrane'] },
+  hyperCannon: { floor: false, large: false, em: false, pages: ['hyperCannon'] },
+  psiInfuse:   { floor: false, large: false, em: 'psi', pages: ['psiInfuse'] },
+  allyHaul:    { floor: false, large: true,  em: false, pages: ['allyHaul_1', 'allyHaul_2', 'allyHaul_3'] },
+  allyCurse:   { floor: false, large: true,  em: false, pages: ['allyCurse_1', 'allyCurse_2', 'allyCurse_3'] },
+  allyAi:      { floor: false, large: true,  em: false, pages: ['allyAi_1', 'allyAi_2', 'allyAi_3'] },
+}

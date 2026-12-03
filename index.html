@@ -28,7 +28,7 @@
     <div class="mat" data-m="1"><i class="ingot"></i><b>0</b></div>
     <div class="mat" data-m="2"><i class="ingot"></i><b>0</b></div>
   </div>
-  <div id="goal"><span class="stripe"></span><span id="goal-text"></span></div>
+  <div id="goal"><span class="stripe"></span><div class="goal-body"><span class="goal-tag" data-t="goal_tag"></span><span id="goal-text"></span></div></div>
   <div id="topright">
     <div class="btnrow">
       <button id="btn-build" class="hbtn primary"><svg viewBox="0 0 24 24"><path d="M14.5 3.5a5 5 0 0 0-4.7 6.7L3.4 16.6a2 2 0 1 0 2.9 2.9l6.4-6.4a5 5 0 0 0 6.5-6.2l-3 3-2.6-.7-.7-2.6 3-3a5 5 0 0 0-1.4-.1z"/></svg><span data-t="hud_build"></span><kbd>B</kbd></button>
@@ -89,7 +89,7 @@
 </aside>
 
 <aside id="panel-dev" class="panel dev hidden">
-  <header><h2 id="dev-name"></h2><button class="close" data-close="dev"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></button></header>
+  <header><h2 id="dev-name"></h2><div class="dev-hbtns"><button id="btn-dev-help" class="helpbtn hidden" data-title="guide_help_tip">?</button><button class="close" data-close="dev"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></button></div></header>
   <div id="dev-body" class="scroll"></div>
 </aside>
 
@@ -170,6 +170,25 @@
       <span id="awake-page">1 / 3</span>
       <button id="btn-awake-skip" class="mid" data-t="intro_skip"></button>
       <button id="btn-awake-ok" class="big ngplus"></button>
+    </div>
+  </div>
+</div>
+
+<div id="guide" class="overlay dim hidden">
+  <div class="card guide">
+    <div class="guide-head">
+      <h2 id="guide-title"></h2>
+      <span id="guide-page" class="guide-page hidden"></span>
+      <button id="btn-guide-close" class="guide-x" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></button>
+    </div>
+    <div class="guide-preview-wrap">
+      <canvas id="guide-canvas"></canvas>
+    </div>
+    <div id="guide-em" class="guide-em hidden"></div>
+    <p id="guide-one" class="guide-one"></p>
+    <div class="guide-foot">
+      <button id="btn-guide-prev" class="mid hidden" data-t="guide_prev"></button>
+      <button id="btn-guide-ok" class="big"></button>
     </div>
   </div>
 </div>

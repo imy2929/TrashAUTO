@@ -8,7 +8,8 @@ import {
 import { createWorld } from './world.js'
 import { createUI, fmtBig } from './ui.js'
 import { createAudio } from './audio.js'
-import { BUILDS, SPEC, AUTO, MYSTIC_POS, PSI, RESEARCH, isHopper, isBelt, isBeltId } from './data.js'
+import { createDemo, stepDemo } from './demo.js'
+import { BUILDS, SPEC, AUTO, FLOOR, MYSTIC_POS, PSI, RESEARCH, GUIDE_DEF, guideKeyOf, allyGuideKeyOf, isHopper, isBelt, isBeltId } from './data.js'
 
 const $ = (s) => document.querySelector(s)
 async function initPalcade() {
@@ -78,10 +79,11 @@ let tool = null        // { type: 'place', id, def, step, x1, z1, move } | { typ
 let selected = null    // the device whose card is open
 let story = null
 let awake = null
+let guide = null
 let fly = null
 const ptr = { cx: 0, cy: 0, live: false, t: 0 }
 let marks = null   // glowing spots: valid destinations while wiring
-const NEEDS_TO = new Set(['carrier', 'cannon', 'longCannon', 'hyperCannon', 'crane', 'bigCrane', 'hyperCrane', 'robovac', 'omniVac', 'press', 'assembler', 'decL'])
+const NEEDS_TO = new Set(['carrier', 'cannon', 'longCannon', 'hyperCannon', 'crane', 'bigCrane', 'hyperCrane', 'robovac', 'press', 'assembler', 'decL'])
 let focusT = 0   // seconds the camera keeps looking at newly opened mountains
 const funnelDone = new Set()
 const funnel = (n, name) => { if (!funnelDone.has(n)) { funnelDone.add(n); palcade.world.analytics.logOnboardingFunnelStep(n, name) } }
@@ -89,8 +91,9 @@ const funnel = (n, name) => { if (!funnelDone.has(n)) { funnelDone.add(n); palca
 const ui = createUI(text, {
   toScreen: (x, y, z) => world && world.toScreen(x, y, z),
   build: (id) => startBuild(id),
+  showGuide: (id) => openGuide(id, { action: 'close', manual: true }),
   select: (d, focus) => select(d, focus),
-  deselect: () => { selected = null; if (world) world.cam.focus = null },
+  deselect: () => { selected = null; if (world) { world.cam.focus = null; world.cam.focusZoom = 0 } },
   setFilter: (d, m, on) => { setFilter(sim, d, m, on); audio.sfx('click', 1) },
   setTo: (d, v) => { if (v === 0) { d.to = 0; sim.dirty = true } else setTo(sim, d, v); sim.stats.wired++; audio.sfx('click', 1) },
   setMountain: (d, m) => { setMountain(sim, d, m); audio.sfx('click', 1) },
@@ -105,6 +108,11 @@ const ui = createUI(text, {
       ui.toast('toast_psi_up', { name: text.t('psi_' + id) }, 'psi')
       ui.state.psig = ''
       saveT = Math.min(saveT, 1)
+      if (id === 'infuse' && sim.guides && !sim.guides.psiInfuse) {
+        sim.guides.psiInfuse = true
+        ui.closePanels()
+        openGuide('psiInfuse', { action: 'close' })
+      }
     } else audio.sfx('error', 0.7)
   },
   infuse: (d) => {
@@ -121,6 +129,12 @@ const ui = createUI(text, {
       ui.state.asig = ''
       ui.state.dsig = ''
       saveT = Math.min(saveT, 1)
+      const gkey = allyGuideKeyOf(idx)
+      if (gkey && sim.guides && !sim.guides[gkey]) {
+        sim.guides[gkey] = true
+        ui.closePanels()
+        openGuide(gkey, { action: 'close' })
+      }
     } else audio.sfx('error', 0.7)
   },
   roboize: (wid) => {
@@ -162,20 +176,94 @@ function select(d, focus) {
   world.cam.focus = d && focus ? { x: isBelt(d) ? (d.x + d.x2) / 2 : d.x, z: isBelt(d) ? (d.z + d.z2) / 2 : d.z } : null
   if (d) audio.sfx('click', 1)
 }
-function endTool() { tool = null; world.setGhost(null); ui.setTool(null, sim) }
+function endTool() {
+  const wasFloor = tool && tool.type === 'place' && SPEC[tool.id] && SPEC[tool.id].floor
+  tool = null; world.setGhost(null); ui.setTool(null, sim)
+  if (wasFloor && world) { world.cam.focus = null; world.cam.focusZoom = 0 }
+}
 function startBuild(id) {
   const def = BUILDS.find((b) => b.id === id)
   const cost = buildCost(sim, def)
+  const gkey = guideKeyOf(id)
+  const firstGuide = !!(gkey && sim.guides && !sim.guides[gkey])
   if (def.place === 'none') {
     const r = build(sim, id)
     if (!r) { ui.lack(cost, sim); audio.sfx('error', 0.7); return }
-    if (r !== true && r.kind) { ui.closePanels(); startTarget(r) }
+    if (r !== true && r.kind) {
+      ui.closePanels()
+      const after = () => { if (!r.to) startTarget(r) }
+      if (firstGuide) {
+        sim.guides[gkey] = true
+        saveT = Math.min(saveT, 1)
+        openGuide(gkey, { action: r.to ? 'close' : 'target', then: after })
+      } else after()
+    }
     return
   }
-  ui.closePanels(); selected = null
-  tool = { type: 'place', id, def, step: 0, move: null }
-  ptr.live = false
+  const enterPlace = (focusFloor = false) => {
+    ui.closePanels(); selected = null
+    tool = { type: 'place', id, def, step: 0, move: null }
+    ptr.live = false
+    if (SPEC[id] && SPEC[id].floor && (focusFloor || sim.player.z < -8)) {
+      world.cam.focus = { x: 0, z: (FLOOR.z0 + FLOOR.z1) / 2 }
+      world.cam.focusZoom = 1.5
+    }
+    audio.sfx('click', 1)
+  }
+  if (firstGuide) {
+    sim.guides[gkey] = true
+    saveT = Math.min(saveT, 1)
+    ui.closePanels(); selected = null
+    openGuide(gkey, { action: 'place', then: () => enterPlace(!!(SPEC[id] && SPEC[id].floor)) })
+    return
+  }
+  enterPlace(false)
+}
+function openGuide(id, opts = {}) {
+  const key = GUIDE_DEF[id] ? id : guideKeyOf(id)
+  const def = key && GUIDE_DEF[key]
+  if (!def) { if (opts.then) opts.then(); return }
+  const prevMode = mode === 'guide' ? (guide ? guide.prevMode : 'play') : mode
+  const startPage = opts.manual && id === 'extractor' ? 1 : opts.manual && id === 'disposer' ? 2 : 0
+  const action = opts.action || 'close'
+  guide = { key, def, page: startPage, action, demo: createDemo(def.pages[startPage]), floor: !!def.floor, then: opts.then || null, prevMode, manual: !!opts.manual }
+  mode = 'guide'
+  audio.setVacuum(false)
+  audio.sfx('notice', 0.9)
+  if (def.floor && world) {
+    world.cam.focus = { x: 0, z: 12.5 }
+    world.cam.focusZoom = 1.9
+  }
+  ui.showGuide(key, { action, page: startPage })
+}
+function nextGuide() {
+  if (!guide) return
+  if (guide.page < guide.def.pages.length - 1) {
+    guide.page++
+    guide.demo = createDemo(guide.def.pages[guide.page])
+    audio.sfx('page', 1)
+    ui.showGuide(guide.key, { action: guide.action, page: guide.page })
+    return
+  }
+  closeGuide()
+}
+function prevGuide() {
+  if (!guide || guide.page <= 0) return
+  guide.page--
+  guide.demo = createDemo(guide.def.pages[guide.page])
+  audio.sfx('page', 1)
+  ui.showGuide(guide.key, { action: guide.action, page: guide.page })
+}
+function closeGuide() {
+  if (!guide) return
+  const g = guide
+  guide = null
+  ui.showGuide(null)
+  if (world) world.clearDemo()
+  mode = g.prevMode || 'play'
+  if (g.floor && world) { world.cam.focus = null; world.cam.focusZoom = 0 }
   audio.sfx('click', 1)
+  if (g.then) g.then()
 }
 function startTarget(d) {
   ui.showDevice(null); selected = d; world.cam.focus = null
@@ -248,7 +336,10 @@ function confirmTool() {
       if (!d) { audio.sfx('error', 0.7); return }
     }
     endTool()
-    if (d && d.kind) { if (NEEDS_TO.has(d.kind) && !d.to) startTarget(d); else select(d) }
+    if (d && d.kind) {
+      if (d.to === AUTO) return
+      if (NEEDS_TO.has(d.kind) && !d.to) startTarget(d); else select(d)
+    }
     return
   }
   const { cand, why } = evalTarget()
@@ -305,6 +396,12 @@ addEventListener('keydown', (e) => {
   keys.add(e.code)
   if (mode === 'story') { if (ACTION_KEYS.includes(e.code)) nextStory(); else if (e.code === 'Escape') endStory(); return }
   if (mode === 'awake') { if (ACTION_KEYS.includes(e.code)) nextAwake(); else if (e.code === 'Escape') endAwake(); return }
+  if (mode === 'guide') {
+    if (e.code === 'ArrowLeft') prevGuide()
+    else if (ACTION_KEYS.includes(e.code) || e.code === 'ArrowRight') nextGuide()
+    else if (e.code === 'Escape') closeGuide()
+    return
+  }
   if (mode === 'flyover') { if (ACTION_KEYS.includes(e.code) || e.code === 'Escape') endFlyover(); return }
   if (mode === 'play' && tool) {
     if (ACTION_KEYS.includes(e.code)) { confirmTool(); return }
@@ -396,7 +493,7 @@ function readInput() {
   input.action = held.mouse || held.touch || ACTION_KEYS.some((k) => keys.has(k))
   input.actionPressed = pressed
   pressed = false
-  if (mx || mz) { if (performance.now() - ptr.t > 1200) ptr.live = false; if (world && world.cam.focus) world.cam.focus = null }
+  if (mx || mz) { if (performance.now() - ptr.t > 1200) ptr.live = false; if (world && world.cam.focus) { world.cam.focus = null; world.cam.focusZoom = 0 } }
 }
 
 // ------------------------------------------------------------------ buttons
@@ -443,6 +540,10 @@ click('#btn-treasure-ok', () => { ui.show('#treasure', false); mode = 'play'; au
 click('#btn-awake-ok', () => nextAwake())
 click('#btn-awake-skip', () => endAwake())
 $('.card.awake').addEventListener('click', (e) => { if (mode === 'awake' && !e.target.closest('button')) { audio.resume(); nextAwake() } })
+click('#btn-guide-ok', () => nextGuide())
+click('#btn-guide-prev', () => prevGuide())
+click('#btn-guide-close', () => closeGuide())
+$('#guide').addEventListener('click', (e) => { if (mode === 'guide' && e.target === $('#guide')) { audio.resume(); closeGuide() } })
 click('#btn-skip', () => { if (ending && !ending.done) ending.skip = true })
 click('#btn-again', () => backToTitle())
 click('#btn-next-loop', () => { ui.show('#result', false); beginGame(null, sim.loop + 1) })
@@ -525,8 +626,8 @@ function talkMystic() {
 
 /** From the result screen back to the title: a fresh yard behind it, the loop buttons for every loop cleared so far. */
 function backToTitle() {
-  for (const id of ['#result', '#likepop', '#credits', '#letterbox', '#pause']) ui.show(id, false)
-  ending = null; tool = null; selected = null; story = null; fly = null; awake = null
+  for (const id of ['#result', '#likepop', '#credits', '#letterbox', '#pause', '#guide']) ui.show(id, false)
+  ending = null; tool = null; selected = null; story = null; fly = null; awake = null; guide = null
   sim = createSim(null)
   world.attach(sim); world.showVacpack(false); world.setGhost(null)
   ui.closePanels(); ui.setTool(null, sim); ui.caption(null)
@@ -548,10 +649,10 @@ async function beginGame(data, loop = 1) {
     if (!data) { saved = null; save.remove('save').catch(() => {}) }
     world.attach(sim)
     world.showVacpack(sim.vacuum)
-    ending = null; tool = null; selected = null; fly = null; awake = null
+    ending = null; tool = null; selected = null; fly = null; awake = null; guide = null
     world.setGhost(null)
-    ui.closePanels(); ui.setTool(null, sim); ui.caption(null); ui.showAwake(null); ui.showPromoBanner(null)
-    for (const id of ['#title', '#result', '#pause', '#letterbox', '#credits', '#treasure', '#awake', '#intro']) ui.show(id, false)
+    ui.closePanels(); ui.setTool(null, sim); ui.caption(null); ui.showAwake(null); ui.showGuide(null); ui.showPromoBanner(null)
+    for (const id of ['#title', '#result', '#pause', '#letterbox', '#credits', '#treasure', '#awake', '#guide', '#intro']) ui.show(id, false)
     ui.renderText()
     saveT = 20
     funnel(2, 'Started')
@@ -908,10 +1009,15 @@ function frame(now) {
   if (mode === 'ending' || mode === 'result') { if (ending) { if (mode === 'ending') updateEnding(simDt); else if (ending.walk >= 0) updateEndingWalkOnly(simDt) } }
   const cinematic = mode === 'ending' || mode === 'result'
   const showAll = !!tool || ui.state.build || ui.state.manage
-  world.update(sim, mode === 'pause' ? 0 : cinematic ? simDt : dt, { cinematic, audio, links: mode === 'play' && showAll ? 'all' : 'none', selected: mode === 'play' ? selected : null, preview, marks })
+  const floorGuide = (mode === 'guide' && !!(guide && guide.floor)) || (mode === 'play' && !!tool && tool.type === 'place' && !!(SPEC[tool.id] && SPEC[tool.id].floor))
+  if (mode === 'guide' && guide && guide.demo) {
+    stepDemo(guide.demo, dt)
+    world.renderDemo($('#guide-canvas'), guide.demo, (k) => text.t(k), dt)
+  }
+  world.update(sim, mode === 'pause' ? 0 : cinematic ? simDt : dt, { cinematic, audio, links: mode === 'play' && showAll ? 'all' : 'none', selected: mode === 'play' ? selected : null, preview, marks, floorGuide })
   world.render()
   { const fb = document.getElementById('btn-fire'); const n = sim.mats[6] | 0; if (fb.dataset.n !== String(n)) { fb.dataset.n = n; fb.textContent = '🔥 ' + n } fb.classList.toggle('hidden', !(mode === 'play' && (n > 0 || sim.stage >= 3))) }
-  ui.update(sim, world, dt, mode === 'play' || mode === 'pause' || mode === 'modal' || mode === 'awake' || mode === 'flyover', mode !== 'flyover')
+  ui.update(sim, world, dt, mode === 'play' || mode === 'pause' || mode === 'modal' || mode === 'awake' || mode === 'guide' || mode === 'flyover', mode !== 'flyover', { floorGuide })
 }
 function updateEndingWalkOnly(dt) {
   const E = ending
@@ -963,7 +1069,7 @@ if (location.hostname === '127.0.0.1' || location.hostname === 'localhost') {
     get sim() { return sim }, get world() { return world }, get mode() { return mode }, get tool() { return tool }, get selected() { return selected }, ui, audio,
     build: (id, o) => build(sim, id, { free: true, ...o }),
     api: { setTo, setFilter, setMountain, setRecipe, moveDev, removeDev, canPlace, canTarget, AUTO, unlockPsi, buyPsiUpgrade, infuseDev, wakeAiBot, hireWorker, hireWorkers, roboizeWorker, giftLoveToWorker, castExplosion },
-    select, startBuild, confirmTool, beginGame, talkMystic, talkAiBot, startEnding, get ending() { return ending },
+    select, startBuild, confirmTool, beginGame, talkMystic, talkAiBot, startEnding, openGuide, closeGuide, get ending() { return ending },
     setClearedLoop: (n) => { clearedLoop = n; ui.titleReady(!!saved, clearedLoop) },
     reloadFromSave: () => beginGame(JSON.parse(JSON.stringify(toSave(sim)))),
     skip: (sec) => { const idle = { mx: 0, mz: 0, action: false, actionPressed: false }; for (let i = 0; i < sec * 30 && mode === 'play'; i++) { step(sim, idle, 1 / 30); handleEvents() } },

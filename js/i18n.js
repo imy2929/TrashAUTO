@@ -524,6 +524,119 @@ export const messages = {
     promo_mile_10: "👑 伝説社員 Lv10 誕生！！ 圧倒的パワー解放！！",
     cheat_on: "🎮 チートモード！2周目・3周目から始められます",
     medal_title: "ロボ化メダル（AI露店のバイトが作る）",
+
+    goal_tag: "いまの目標",
+    guide_ok: "OK",
+    guide_ok_place: "置いてみる！",
+    guide_ok_target: "行き先を選ぶ！",
+    guide_prev: "◀ もどる",
+    guide_next: "つぎへ ▶",
+    guide_help_tip: "使い方を見る",
+    floor_here_main: "⬇ ここに置く！",
+    floor_here_sub: "工場スペース（しましま枠の中）",
+
+    demo_carrier: "運搬機",
+    demo_decFloor: "分解機（工場の床）",
+    demo_hopper: "仕分けホッパー",
+    demo_drop: "ゴミ置き場（始点）",
+    demo_m1: "ゴミ山 1",
+    demo_m2: "次のゴミ山",
+    demo_refOil: "精製機（油缶に）",
+    demo_asmPart: "組立機（部品に）",
+    demo_disposer: "廃油処理場（捨てる）",
+    demo_normalDev: "通常の設備",
+    demo_cursedDev: "✦ クリック → 想いで呪力強化！（効率4倍）",
+    demo_haulSkill0: "Lv6〜 自動配線＆整理！",
+    demo_haulSkill1: "Lv6〜 自動建設＆呪力強化！",
+    demo_haulSkill2: "Lv6〜 ゴミ山を遠隔爆破！",
+    demo_shopLvUp: "バイト昇格 → 店LvもUP！",
+    demo_roboForever: "🤖ロボ化（寿命なし）",
+    demo_curseGen1: "基本素材＆「✦想い」を生成！",
+    demo_curseGen2: "部品・コア・♥愛・📜設計図！",
+    demo_aiMedal: "🏅ロボ化メダルを製造！",
+    demo_aiEdu: "🎓AI教育力で全店の昇格率UP！",
+    demo_aiDirect5: "高Lvバイト（最大Lv5）を直接雇用！",
+
+    guide_dec_title: "分解機（銀・銅・プラ）",
+    guide_dec_em: "⚠️ 工場の床にしか置けない！",
+    guide_dec_one: "商人よりも効率よく\nゴミから素材を獲得できる！",
+
+    guide_robovac_title: "中古ロボット掃除機",
+    guide_robovac_one: "ゴミ山がなくなっても\n次のゴミ山を探してきてくれる働き者！",
+
+    guide_belt_title: "ベルトコンベア",
+    guide_belt_one: "ゴミ置き場から直接つなげば\nいちいち運ばなくてOK！",
+
+    guide_hopper_title: "仕分けホッパー",
+    guide_hopper_one: "運搬機やロボット掃除機の運搬先に便利！",
+
+    guide_crane_title: "クレーン",
+    guide_crane_one: "山のそばに置いて\n近くの装置へ8個ずつ投入！",
+
+    guide_cannon_title: "ゴミ大砲",
+    guide_cannon_one: "30m先の工場やホッパーへ\nゴミを一気に撃ち飛ばす！",
+
+    guide_blast_title: "発破ドラム",
+    guide_blast_one: "山のふもとで3秒後に爆発！\n160個を消去（素材なし）",
+
+    guide_autoCarrier_title: "全自動運搬機",
+    guide_autoCarrier_one: "一番近い処理先へ\n自動で仕分けて30個運搬！",
+
+    guide_oil_title: "油のあつかいかた",
+    guide_oil_1_one: "油は仕分けホッパーを\n詰まらせてしまいます！",
+    guide_oil_2_one: "詰まった油は「油抽出機」で\n吸い取れます！",
+    guide_oil_3_one: "精製機で「油缶」に変えたら\n組立の部品にするか「廃油処理場」で捨てよう！",
+
+    guide_factory_title: "圧縮機・組立機・納品所",
+    guide_factory_em: "⚠️ 工場の床に置いてつなげる！",
+    guide_factory_one: "歯車やコアをつくって\nさらに高度なアイテムが作れます！",
+
+    guide_drone_title: "ドローン",
+    guide_drone_one: "行き先設定いらず！\n空を飛んで勝手に回収＆配送",
+
+    guide_hopper2_title: "高性能仕分けホッパー",
+    guide_hopper2_one: "油ゴミも詰まらずそのまま\nベルトで仕分けられる！",
+
+    guide_belt2_title: "高速ベルトコンベア",
+    guide_belt2_one: "通常の10倍速！\n基本素材だけの最強ベルト",
+
+    guide_bigCrane_title: "大型クレーン",
+    guide_bigCrane_one: "届く距離2倍（22m）！\n一度に20個まとめて掴む",
+
+    guide_longCannon_title: "長距離ゴミ大砲",
+    guide_longCannon_one: "射程無限！どこからでも\n工場へ直接撃ち込める！",
+
+    guide_omniVac_title: "超強力ロボット掃除機",
+    guide_omniVac_one: "自動で山を探して48個を2倍速運搬！",
+
+    guide_furnace_title: "万能分解炉",
+    guide_furnace_em: "⚠️ 工場の床にしか置けない！",
+    guide_furnace_one: "仕分け不要で全素材を100%回収！",
+
+    guide_hyperCrane_title: "超強化クレーン",
+    guide_hyperCrane_one: "超射程34m＆一度に48個！",
+
+    guide_hyperCannon_title: "超強化大砲",
+    guide_hyperCannon_one: "射程無限＆16個ずつ高速連射！",
+
+    guide_psiInfuse_title: "呪力マシン強化",
+    guide_psiInfuse_em: "✦ 強化したい設備をクリック！",
+    guide_psiInfuse_one: "設定画面で「想い」を使って\n効率4倍にパワーアップ！",
+
+    guide_allyHaul_title: "銀・銅・プラ業者のバイト",
+    guide_allyHaul_1_one: "ゴミ山から露店へ\n大量のゴミを自動で高速運搬！",
+    guide_allyHaul_2_one: "Lv4〜 店主が素材生産＆全色対応！\nLv6〜 自動建設・配線・遠隔爆破！",
+    guide_allyHaul_3_one: "シフト終了時に確率でバイトが昇格！\n新Lvに届くと「店Lv」も上がり全体枠UP！",
+
+    guide_allyCurse_title: "呪力商人（闇業者）のバイト",
+    guide_allyCurse_1_one: "店の前で祈り続け、\n基本素材と「✦想い」を自動生成！",
+    guide_allyCurse_2_one: "Lv2〜 歯車や回路、Lv4〜 コア＆♥愛！\nLv6〜 究極装備の「設計図」と研究を発見！",
+    guide_allyCurse_3_one: "シフト終了時の昇格で店LvもUP！\n♥愛で昇格率UP・Lv3〜🤖ロボ化で永続化！",
+
+    guide_allyAi_title: "AI露店（AI業者）のバイト",
+    guide_allyAi_1_one: "バイトを永続化する「🏅メダル」を製造！\n作るたび相棒AIロボも強化！",
+    guide_allyAi_2_one: "店Lvが上がると「🎓AI教育力」が上昇！\n全店の昇格率UP＆高Lvバイトを直接雇用！",
+    guide_allyAi_3_one: "シフト終了時の昇格で店LvもUP！\n育てたバイトを🏅メダルで「🤖ロボ化」しよう！",
   },
   en: {
     title: 'Auto Scavenger',
@@ -1049,5 +1162,118 @@ export const messages = {
     promo_mile_10: "👑 LEGEND Lv 10 BORN!! Ultimate Power Unleashed!!",
     cheat_on: "🎮 Cheat mode! You can start from loop 2 or loop 3",
     medal_title: "Robo-medals (made by AI stall workers)",
+
+    goal_tag: "CURRENT GOAL",
+    guide_ok: "OK",
+    guide_ok_place: "Place it!",
+    guide_ok_target: "Pick destination!",
+    guide_prev: "◀ Back",
+    guide_next: "Next ▶",
+    guide_help_tip: "How to use",
+    floor_here_main: "⬇ PLACE HERE!",
+    floor_here_sub: "Factory floor (inside the striped frame)",
+
+    demo_carrier: "Carrier",
+    demo_decFloor: "Decomposer (Factory floor)",
+    demo_hopper: "Sorting hopper",
+    demo_drop: "Drop-off (Start)",
+    demo_m1: "Mountain 1",
+    demo_m2: "Next mountain",
+    demo_refOil: "Refinery (Oil Cans)",
+    demo_asmPart: "Assembler (Parts)",
+    demo_disposer: "Oil Disposal (Burn)",
+    demo_normalDev: "Normal machine",
+    demo_cursedDev: "✦ Click → Infuse with Thought! (4× speed)",
+    demo_haulSkill0: "Lv 6+ Auto-wire & tidy!",
+    demo_haulSkill1: "Lv 6+ Auto-build & infuse!",
+    demo_haulSkill2: "Lv 6+ Remote mountain blasts!",
+    demo_shopLvUp: "Worker promotes → Shop Lv UP!",
+    demo_roboForever: "🤖 Robo-ized (Eternal)",
+    demo_curseGen1: "Generates basic mats & ✦Thought!",
+    demo_curseGen2: "Parts · Cores · ♥Love · 📜Blueprints!",
+    demo_aiMedal: "🏅 Crafts Robo-Medals!",
+    demo_aiEdu: "🎓 AI Education boosts promotion %!",
+    demo_aiDirect5: "Hire up to Lv 5 directly!",
+
+    guide_dec_title: "Decomposer (Silver / Copper / Plastic)",
+    guide_dec_em: "⚠️ Can ONLY go on the Factory Floor!",
+    guide_dec_one: "Extracts materials far more efficiently than dealers!",
+
+    guide_robovac_title: "Used Robo Vac",
+    guide_robovac_one: "Even when a mountain runs out,\nthis hard worker finds the next one!",
+
+    guide_belt_title: "Conveyor Belt",
+    guide_belt_one: "Connect straight from the pile—\nno more hauling by hand!",
+
+    guide_hopper_title: "Sorting Hopper",
+    guide_hopper_one: "Handy drop-off for Carriers and Robo Vacs!",
+
+    guide_crane_title: "Crane",
+    guide_crane_one: "Place beside a mountain\nto scoop 8 items into nearby devices!",
+
+    guide_cannon_title: "Junk Launcher",
+    guide_cannon_one: "Launches junk 30 m straight\nto hoppers or the factory!",
+
+    guide_blast_title: "Blasting Drum",
+    guide_blast_one: "Boom in 3 s at a mountain foot!\nClears 160 junk (no materials)",
+
+    guide_autoCarrier_title: "Auto Carrier",
+    guide_autoCarrier_one: "Auto-sorts 30 items at once\nto the nearest valid machine!",
+
+    guide_oil_title: "Handling Oil",
+    guide_oil_1_one: "Oil junk will clog up\na plain Sorting Hopper!",
+    guide_oil_2_one: "Pump clogged oil out\nwith an Oil Extractor!",
+    guide_oil_3_one: "Turn it into Oil Cans at a Refinery—\nuse for parts or burn at Oil Disposal!",
+
+    guide_factory_title: "Press · Assembler · Depot",
+    guide_factory_em: "⚠️ Build your line on the Factory Floor!",
+    guide_factory_one: "Craft Gears and Cores\nto unlock advanced machines!",
+
+    guide_drone_title: "Drone",
+    guide_drone_one: "No destination needed!\nFlies & delivers automatically",
+
+    guide_hopper2_title: "Advanced Hopper",
+    guide_hopper2_one: "Sorts oil junk directly onto belts\nwithout ever clogging!",
+
+    guide_belt2_title: "High-Speed Belt",
+    guide_belt2_one: "10× faster than normal belts!\nBasic materials only",
+
+    guide_bigCrane_title: "Big Crane",
+    guide_bigCrane_one: "Double reach (22 m)!\nGrabs 20 items per swing",
+
+    guide_longCannon_title: "Long-Range Launcher",
+    guide_longCannon_one: "Unlimited range!\nShoot straight to the factory",
+
+    guide_omniVac_title: "Super Robo Vac",
+    guide_omniVac_one: "Auto-finds piles & hauls 48 at 2× speed!",
+
+    guide_furnace_title: "Omni Furnace",
+    guide_furnace_em: "⚠️ Can ONLY go on the Factory Floor!",
+    guide_furnace_one: "No sorting—100% of all materials!",
+
+    guide_hyperCrane_title: "Hyper Crane",
+    guide_hyperCrane_one: "Mega 34 m reach & 48 per grab!",
+
+    guide_hyperCannon_title: "Hyper Launcher",
+    guide_hyperCannon_one: "Unlimited range & 16-item rapid fire!",
+
+    guide_psiInfuse_title: "Curse-Infuse Machines",
+    guide_psiInfuse_em: "✦ Click any placed machine!",
+    guide_psiInfuse_one: "Spend Thought in its setup card\nto boost speed by 4×!",
+
+    guide_allyHaul_title: "Silver / Copper / Plastic Workers",
+    guide_allyHaul_1_one: "Haul huge loads of junk\nfrom mountains straight to stalls!",
+    guide_allyHaul_2_one: "Lv 4+ Stall crafts mats & takes all colours!\nLv 6+ Auto-builds, wires & blasts piles!",
+    guide_allyHaul_3_one: "Workers may promote when a shift ends!\nReaching a new Lv upgrades the Shop & cap!",
+
+    guide_allyCurse_title: "Curse Merchant Workers",
+    guide_allyCurse_1_one: "Pray at the dark stall to generate\nbasic materials and ✦Thought!",
+    guide_allyCurse_2_one: "Lv 2+ Parts, Lv 4+ Cores & ♥Love!\nLv 6+ Ultimate Blueprints & Research!",
+    guide_allyCurse_3_one: "Promotions raise Shop Lv too!\nGift ♥Love for % or 🤖Robo-ize at Lv 3+!",
+
+    guide_allyAi_title: "AI Stall Workers",
+    guide_allyAi_1_one: "Craft 🏅Robo-Medals for eternal workers!\nEvery medal strengthens your AI Robot too!",
+    guide_allyAi_2_one: "Shop Lv raises 🎓AI Education!\nBoosts promotion % & direct hire up to Lv 5!",
+    guide_allyAi_3_one: "Promotions raise Shop Lv too!\nSpend 🏅Medals to 🤖Robo-ize top workers!",
   },
 }
